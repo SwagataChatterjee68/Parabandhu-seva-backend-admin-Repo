@@ -1,0 +1,296 @@
+# PARA BANDHU SEVA — Flutter Service Module API Integration Guide
+
+Base URL (local development): `http://localhost:5000/api`  
+Swagger UI: `http://localhost:5000/api-docs` · OpenAPI JSON: `http://localhost:5000/api-docs.json`
+
+All requests and responses use JSON (`Content-Type: application/json`).  
+Standard success envelope: `{ "success": true, "message": "...", "data": { ... } }`  
+Standard error envelope: `{ "success": false, "message": "...", "code": "MACHINE_CODE", "details"?: [{ "field": "...", "message": "..." }] }`
+
+---
+
+## Section A: Customer APIs
+
+### 1. Service Categories
+- **Method & Path:** `GET /api/services/categories`
+- **Auth / Role:** Public (no token required); general `/api` rate limit (`100 / 15m`)
+- **Query Params:** None (`z.strictObject({})` — unknown query parameters return `400 VALIDATION_ERROR`)
+- **Success `200`:**
+```json
+{
+  "success": true,
+  "message": "Service categories",
+  "data": {
+    "items": [
+      {
+        "id": 1,
+        "parentId": null,
+        "name": "Home Cleaning",
+        "slug": "home-cleaning",
+        "description": "Residential cleaning",
+        "sortOrder": 1,
+        "serviceCount": 4
+      }
+    ]
+  }
+}
+```
+- **Rules:** Only `categoryType = SERVICE` and `isActive = true` categories are returned; `serviceCount` counts only `ACTIVE` + `isPublished = true` catalog services.
+
+---
+
+### 2. Service Catalog List
+- **Method & Path:** `GET /api/services`
+- **Auth / Role:** Public; general `/api` rate limit
+- **Query Params:**
+  - `q` (optional string, max 100) — search by name/description
+  - `categoryId` (optional positive int)
+  - `page` (int ≥ 1, default `1`), `pageSize` (int `1..50`, default `20`)
+- **Success `200`:**
+```json
+{
+  "success": true,
+  "message": "Services",
+  "data": {
+    "items": [
+      {
+        "publicId": "22222222-2222-4222-8222-000000000001",
+        "name": "AC Repair & Servicing",
+        "slug": "ac-repair-servicing",
+        "description": "Split and window AC servicing",
+        "imageUrl": "https://example.com/ac.jpg",
+        "category": { "id": 2, "name": "AC Repair", "slug": "ac-repair" }
+      }
+    ],
+    "pagination": { "page": 1, "pageSize": 20, "total": 1 }
+  }
+}
+```
+- **Rules:** Never returns admin catalog default price or provider listings.
+
+---
+
+### 3. Service Details
+- **Method & Path:** `GET /api/services/:publicId`
+- **Auth / Role:** Public; general `/api` rate limit
+- **Path Params:** `publicId` (UUID)
+- **Success `200`:** `{ "success": true, "message": "Service", "data": { "service": { ... } } }`
+- **Errors:** `400 VALIDATION_ERROR` (invalid UUID), `404 SERVICE_NOT_FOUND` (missing, inactive, unpublished, or inactive category).
+
+---
+
+### 4. Provider Discovery (with Radius Expansion)
+- **Method & Path:** `GET /api/services/:publicId/providers`
+- **Auth / Role:** `Authorization: Bearer <appAccessToken>` (any active app user)
+- **Rate Limit:** Dedicated `60 / minute` per authenticated user (`RATE_LIMIT_DISCOVERY_MAX`), independent of general `/api` limit.
+- **Path Params:** `publicId` (Service Catalog UUID)
+- **Query Params:**
+  - **Location (required — choose ONE):**
+    - `lat` (`-90..90`) & `lng` (`-180..180`, not `0,0`)
+    - OR `addressId` (positive int, must belong to signed-in user and have coordinates)
+  - `radiusKm` (optional number `> 0` and `<= 500`, max 2 decimals). Omit for automatic radius expansion.
+  - `minDistanceKm` (optional number `>= 0`, requires `radiusKm` and `minDistanceKm < radiusKm`) — excludes providers already returned in an earlier smaller radius ring (`minDistanceKm < distanceKm <= radiusKm`).
+  - `sort`: `DISTANCE` (default) | `PRICE_LOW` | `PRICE_HIGH` | `RATING`
+  - `page` (`1..100000`, default `1`), `pageSize` (`1..50`, default `20`)
+- **Success `200`:**
+```json
+{
+  "success": true,
+  "message": "Providers near you",
+  "data": {
+    "service": { "publicId": "22222222-2222-4222-8222-000000000001", "name": "AC Repair & Servicing", "slug": "ac-repair-servicing", "description": null, "imageUrl": null, "category": { "id": 2, "name": "AC Repair", "slug": "ac-repair" } },
+    "search": {
+      "locationSource": "ADDRESS",
+      "appliedRadiusKm": 30,
+      "expanded": false,
+      "minDistanceKm": null,
+      "sort": "DISTANCE"
+    },
+    "items": [
+      {
+        "provider": {
+          "publicId": "58861407-d2ff-4077-b642-43de2086d71c",
+          "displayName": "Ramesh Kumar",
+          "avatarUrl": null,
+          "headline": "Certified AC Technician",
+          "experienceYears": 8,
+          "rating": { "average": 4.8, "count": 24 },
+          "availability": { "effectiveStatus": "AVAILABLE", "isOnline": true }
+        },
+        "listing": {
+          "id": 15,
+          "title": "Split AC Gas & Servicing",
+          "slug": "split-ac-gas-servicing",
+          "summary": "Complete indoor and outdoor unit cleaning...",
+          "serviceType": "LOCAL",
+          "pricingModel": "FIXED",
+          "basePrice": "499.00",
+          "currency": "INR"
+        },
+        "distanceKm": 2.5
+      }
+    ],
+    "pagination": { "page": 1, "pageSize": 20, "total": 1 }
+  }
+}
+```
+- **Errors:** `400 VALIDATION_ERROR`, `400 ADDRESS_LOCATION_MISSING`, `401 AUTH_REQUIRED`, `404 SERVICE_NOT_FOUND`, `404 ADDRESS_NOT_FOUND`, `429 RATE_LIMITED`.
+
+---
+
+### 5. Customer Saved Addresses (`/api/customer/addresses`)
+All require `Authorization: Bearer <appAccessToken>` and `CUSTOMER` role (if `X-Active-Role` is sent, it must be `CUSTOMER`). Max `20` addresses per customer (`409 ADDRESS_LIMIT_REACHED`).
+
+- `GET /api/customer/addresses` → `200 { items, defaultAddressId, limit: 20 }`
+- `POST /api/customer/addresses` → `201 { address }`
+  - Body: `addressLine1` (req), `city` (req), `state` (req), `label` (`HOME|WORK|OTHER`, default `OTHER`), `recipientName?`, `phone?`, `addressLine2?`, `landmark?`, `district?`, `postalCode?` (6-digit India PIN when `countryCode=IN`), `countryCode` (default `IN`), `latitude?` + `longitude?` (must be sent together, not `0,0`), `isDefault?` (boolean)
+- `GET /api/customer/addresses/:addressId` → `200 { address }` (`404 ADDRESS_NOT_FOUND` for another user's address)
+- `PATCH /api/customer/addresses/:addressId` → `200 { address }` (partial update; `isDefault` rejected here)
+- `PATCH /api/customer/addresses/:addressId/default` (empty body `{}`) → `200 { address }`
+- `DELETE /api/customer/addresses/:addressId` → `200 { id, deleted: true, defaultAddressId }`
+
+---
+
+### 6. Service Booking Creation
+- **Method & Path:** `POST /api/services/:publicId/bookings`
+- **Auth / Role:** `Authorization: Bearer <appAccessToken>`, `CUSTOMER` role
+- **Path Params:** `publicId` (Service Catalog UUID)
+- **Request Body (`z.strictObject` — unknown fields like `price`, `status`, `customerId` are rejected `400`):**
+```json
+{
+  "providerPublicId": "58861407-d2ff-4077-b642-43de2086d71c",
+  "addressId": 12,
+  "scheduledAt": "2026-12-20T10:30:00+05:30",
+  "customerNote": "AC is not cooling properly",
+  "idempotencyKey": "book_req_20261220_001"
+}
+```
+- **Success:** `201` on new booking (`created: true`), `200` on idempotent replay (`created: false`):
+```json
+{
+  "success": true,
+  "message": "Booking requested",
+  "data": {
+    "booking": {
+      "id": 42,
+      "bookingCode": "PBS-7K2M-Q9XA-4T",
+      "status": "REQUESTED",
+      "statusReason": null,
+      "respondedAt": null,
+      "cancelledAt": null,
+      "cancelledBy": null,
+      "scheduledAt": "2026-12-20T05:00:00.000Z",
+      "service": { "publicId": "22222222-2222-4222-8222-000000000001", "name": "AC Repair & Servicing", "category": { "name": "AC Repair" }, "listingTitle": "Split AC Gas & Servicing" },
+      "provider": { "publicId": "58861407-d2ff-4077-b642-43de2086d71c", "displayName": "Ramesh Kumar" },
+      "address": { "label": "HOME", "contactName": "Aarav Sen", "contactPhone": "+919876543210", "addressLine1": "12 MG Road", "city": "Kolkata", "state": "West Bengal", "postalCode": "700001", "countryCode": "IN", "latitude": 22.5726, "longitude": 88.3639, "formattedAddress": "..." },
+      "pricing": { "pricingModel": "FIXED", "listedPrice": "499.00", "currency": "INR", "priceNote": "Listed price at booking time." },
+      "customerNote": "AC is not cooling properly",
+      "canCancel": true,
+      "cancelDeadline": null,
+      "createdAt": "2026-12-16T09:30:00.000Z",
+      "updatedAt": "2026-12-16T09:30:00.000Z"
+    },
+    "created": true
+  }
+}
+```
+- **Errors:**
+  - `400 VALIDATION_ERROR` / `BOOKING_TIME_TOO_SOON` / `BOOKING_TIME_TOO_FAR` / `ADDRESS_LOCATION_MISSING` / `CANNOT_BOOK_OWN_SERVICE`
+  - `404 SERVICE_NOT_FOUND` / `PROVIDER_NOT_FOUND` / `ADDRESS_NOT_FOUND`
+  - `409 PROVIDER_NOT_AVAILABLE` / `OUTSIDE_SERVICE_AREA` / `DUPLICATE_BOOKING_REQUEST` / `OPEN_BOOKING_LIMIT_REACHED` / `IDEMPOTENCY_KEY_CONFLICT`
+
+---
+
+### 7. Customer Booking List, Details & Cancellation
+All require `Authorization: Bearer <appAccessToken>` and `CUSTOMER` role.
+- `GET /api/customer/bookings`
+  - Query: `status?` (`REQUESTED|ACCEPTED|REJECTED|IN_PROGRESS|COMPLETED|CANCELLED|DISPUTED`), `scheduledFrom?` (ISO datetime with offset), `scheduledTo?`, `page` (`1..100000`), `pageSize` (`1..50`)
+  - `200 { items, pagination }`
+- `GET /api/customer/bookings/:bookingId`
+  - `200 { booking }` (`404 BOOKING_NOT_FOUND` if not owned by caller)
+- `POST /api/customer/bookings/:bookingId/cancel`
+  - Body: `{ "reason"?: string (max 500) }`
+  - `200 { booking, alreadyCancelled }`
+  - Errors: `409 CANCELLATION_WINDOW_CLOSED` (after `cancelCutoffMinutes` on `ACCEPTED`), `409 INVALID_BOOKING_TRANSITION` (e.g. `REJECTED` or `COMPLETED`).
+
+---
+
+## Section B: Provider APIs
+
+All `/api/provider/*` endpoints require `Authorization: Bearer <appAccessToken>` and an `ACTIVE` `SERVICE_PROVIDER` role (`X-Active-Role: SERVICE_PROVIDER` if sent).
+
+### 1. Provider Profile
+- `GET /api/users/me/roles/SERVICE_PROVIDER` (Header: `X-Active-Role: SERVICE_PROVIDER` optional) → `200 { roleKey: "SERVICE_PROVIDER", status: "ACTIVE", profile: { headline, bio, experienceYears, verificationStatus, averageRating, ratingCount } }`.
+
+### 2. Provider Service Catalog Lookup
+- `GET /api/provider/service-catalog` (`q?`, `categoryId?`, `page`, `pageSize`) → `200 { items, pagination }` (lists only `ACTIVE` + published Admin catalog services).
+
+### 3. Provider Service Listings
+- `GET /api/provider/services` (`status?`: `DRAFT|PENDING_APPROVAL|PUBLISHED|REJECTED|PAUSED|ARCHIVED`, `page`, `pageSize`) → `200 { items, pagination }`
+- `POST /api/provider/services` → `201 { listing }` (status starts as `PENDING_APPROVAL`; body: `servicePublicId`, `pricingModel`, `basePrice?`, `title?`, `description?`, `serviceType?` (`LOCAL|LEGAL`), `latitude?`, `longitude?`, `serviceRadiusKm?`)
+- `GET /api/provider/services/:serviceId` → `200 { listing }`
+- `PATCH /api/provider/services/:serviceId` → `200 { listing, resubmitted }`
+- `POST /api/provider/services/:serviceId/status` (`{ "action": "PAUSE" | "RESUME" | "SUBMIT" | "ARCHIVE" }`) → `200 { listing }`
+
+### 4. Provider Service Areas
+- `GET /api/provider/service-areas` → `200 { items, limit: 20 }`
+- `POST /api/provider/service-areas` (`{ label?, city?, postalCode?, latitude, longitude, radiusKm }`) → `201 { area }`
+- `PATCH /api/provider/service-areas/:areaId` → `200 { area }`
+- `DELETE /api/provider/service-areas/:areaId` → `200 { id, deleted: true }`
+
+### 5. Provider Availability & Heartbeat
+- `GET /api/provider/availability` (limit `30/min`) → `200 { availability: { isOnline, availabilityStatus, effectiveStatus, lastSeenAt, onlineTtlSeconds, heartbeatIntervalSeconds } }`
+- `PATCH /api/provider/availability` (limit `10/min`; `{ isOnline?, availabilityStatus?: "AVAILABLE" | "BUSY" }`) → `200 { availability }`
+- `POST /api/provider/availability/heartbeat` (limit `6/min`; empty body `{}`) → `200 { accepted, isOnline, availabilityStatus, effectiveStatus, lastSeenAt, onlineTtlSeconds, heartbeatIntervalSeconds }` (never turns an offline provider online).
+
+### 6. Provider Bookings
+- `GET /api/provider/bookings` (`status?`, `scheduledFrom?`, `scheduledTo?`, `page`, `pageSize`) → `200 { items, pagination }`
+- `GET /api/provider/bookings/:bookingId` → `200 { booking }` (`404 BOOKING_NOT_FOUND` for another provider's booking)
+- `POST /api/provider/bookings/:bookingId/accept` (empty body `{}`) → `200 { booking }` (`REQUESTED` → `ACCEPTED`; reveals full customer address & phone)
+- `POST /api/provider/bookings/:bookingId/reject` (`{ "reason"?: string (max 500) }`) → `200 { booking }` (`REQUESTED` → `REJECTED`)
+
+---
+
+## Section C: Authentication & Error Handling
+
+- **Header:** `Authorization: Bearer <appAccessToken>` (JWT `aud: "pbs-app"`, 15m TTL). Admin tokens (`pbs-admin`) are rejected with `401 INVALID_TOKEN`.
+- **Roles:** Every user receives `CUSTOMER` on registration. Providers must also hold an `ACTIVE` `SERVICE_PROVIDER` role (`verification_status = 'APPROVED'`).
+- **Role Switching (`X-Active-Role`):** Optional header. If sent, it must match an active role the user holds (`403 ROLE_NOT_GRANTED` otherwise), and must match the endpoint's required role (`403 ACTIVE_ROLE_MISMATCH` otherwise).
+- **`401` Codes:** `AUTH_REQUIRED`, `INVALID_TOKEN`, `TOKEN_EXPIRED`, `SESSION_REVOKED`, `ACCOUNT_INACTIVE`.
+- **`403` Codes:** `ACCOUNT_SUSPENDED`, `ACCOUNT_PENDING`, `ROLE_REQUIRED`, `ROLE_NOT_GRANTED`, `ACTIVE_ROLE_MISMATCH`.
+
+---
+
+## Section D: Business Rules
+
+- **Service & Provider Eligibility:** Catalog service must be `ACTIVE`, `isPublished = true`, and in an active `SERVICE` category. Provider must have `users.status = 'ACTIVE'`, `provider_profiles.verification_status = 'APPROVED'`, `SERVICE_PROVIDER` role, and a `PUBLISHED` + Admin-approved (`approvedAt != null`) listing.
+- **Radius Expansion:** Omitting `radiusKm` auto-expands from initial radius (`30 km`) by step (`10 km`) up to max (`60 km`, ceiling `200 km`) until `minResultsBeforeExpand` providers are found. Passing `minDistanceKm` + `radiusKm` returns only the outer ring so Flutter can paginate/expand without duplicates.
+- **Booking Scheduling:** `scheduledAt` must be ISO 8601 with timezone offset, between `minLeadMinutes` (`30` min) and `maxAdvanceDays` (`30` days) from server time. Max `10` open `REQUESTED` bookings per customer. Self-booking is forbidden (`400 CANNOT_BOOK_OWN_SERVICE`).
+- **Pricing:** `FIXED` -> listing `basePrice`, `HOURLY` -> listing hourly rate, `FREE` -> `"0.00"`, `QUOTE` -> `null` (priceNote explains quote comes later).
+- **Statuses & Cancellation:** `REQUESTED`, `ACCEPTED`, `REJECTED`, `IN_PROGRESS`, `COMPLETED`, `CANCELLED`, `DISPUTED`. Customers can cancel `REQUESTED` anytime, and `ACCEPTED` up to `cancelCutoffMinutes` (`60` min) before `scheduledAt`.
+- **Idempotency:** Sending the same `idempotencyKey` (`8..64` chars) with the same booking parameters replays the existing booking (`200`, `created: false`); reusing it with different parameters returns `409 IDEMPOTENCY_KEY_CONFLICT`.
+- **Address Privacy:** Before `ACCEPTED`, providers receive only `customer.name` (first name only) and `area` (`locality`, `city`, `district`, `state`, `postalCode`, `countryCode`) with `address: null`. Full `address`, `latitude`, `longitude`, and `customer.phone` are returned only once `ACCEPTED`.
+
+---
+
+## Section E: Flutter Integration Reference
+
+### Customer Flow
+1. `GET /api/services/categories` — load active `SERVICE` categories
+2. `GET /api/services?categoryId=...` — load published catalog services
+3. `GET /api/services/:publicId` — open service details
+4. `GET /api/services/:publicId/providers?addressId=...` (or `lat=...&lng=...`) — search providers (use `minDistanceKm` + `radiusKm` to expand ring)
+5. User picks a `provider.publicId` from discovery results
+6. `GET /api/customer/addresses` (and `POST /api/customer/addresses` if needed) — select saved address with coordinates
+7. `POST /api/services/:publicId/bookings` (include `idempotencyKey`) — create booking (`201` / `200`)
+8. `GET /api/customer/bookings/:bookingId` — view booking details & `canCancel`
+9. `GET /api/customer/bookings` — view booking history
+10. `POST /api/customer/bookings/:bookingId/cancel` — cancel when `canCancel === true`
+
+### Provider Flow
+1. `GET /api/users/me/roles/SERVICE_PROVIDER` (and `GET /api/provider/availability`) — load provider profile & online state
+2. `GET /api/provider/bookings?status=REQUESTED` — load incoming booking requests
+3. `GET /api/provider/bookings/:bookingId` — open booking details (sees `area` + first name only while `REQUESTED`)
+4. `POST /api/provider/bookings/:bookingId/accept` or `POST /api/provider/bookings/:bookingId/reject`
+5. `GET /api/provider/bookings/:bookingId` — refresh booking status (full `address` & `customer.phone` unlocked after `ACCEPTED`)
+

@@ -1,0 +1,588 @@
+// Service bookings (Phase 6.8): tables service_bookings + service_booking_events.
+//
+// Who is who: the customer is ALWAYS req.auth.userId; the provider is ALWAYS the signed-in
+// user's own provider_profiles row. Ids, prices and owners in a request are never trusted.
+//
+// Create (customer) - every check runs on the server, at booking time:
+//   1. scheduledAt inside the booking window (settings: minLeadMinutes .. maxAdvanceDays)
+//   2. catalog service discoverable: ACTIVE, published, active SERVICE category (else 404)
+//   3. provider (by public id) exists and has a provider profile (else 404)
+//   4. provider bookable: account ACTIVE and not deleted, profile APPROVED, SERVICE_PROVIDER
+//      role, own listing for THIS catalog service, listing PUBLISHED and Admin-approved
+//      (else 409 PROVIDER_NOT_AVAILABLE - the reason is not shown to the customer)
+//   5. the saved address belongs to the customer (else 404) and has a map location (else 400)
+//   6. coverage: the SAME SQL as discovery (discovery/query.js, limited to this listing)
+//      must accept the address (else 409 OUTSIDE_SERVICE_AREA)
+//   7. ONE transaction, after locking the customer's users row: idempotency key replay,
+//      duplicate open booking check, open-request limit, INSERT booking (with address and
+//      service snapshots and the listing's price) and INSERT the BOOKING_CREATED event.
+// Provider availability (online / busy) is NOT required: a booking is for a later time.
+//
+// Status changes use a conditional UPDATE (WHERE status = <status read>) inside a
+// transaction, so two simultaneous decisions can never both succeed; the loser gets 409.
+// Every change writes one service_booking_events row (who, role, from, to, reason).
+const crypto = require('crypto');
+const ApiError = require('../utils/ApiError');
+const { getPrisma } = require('../config/prisma');
+const { findDiscoverableService } = require('./catalog.service');
+const { getProviderProfile } = require('./providerListing.service');
+const { catalogEligibility } = require('./serviceListing.rules');
+const { getDiscoverySettings } = require('./discovery/settingsStore');
+const { buildCandidatesSql } = require('./discovery/query');
+const { boundingBox } = require('./discovery/geo');
+const { isNullIsland } = require('../validators/geo');
+const rules = require('./serviceBooking.rules');
+
+const SERVICE_PROVIDER = 'SERVICE_PROVIDER';
+const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O/1/I
+const CODE_ATTEMPTS = 3;
+
+const toNum = (v) => (v === null || v === undefined ? null : Number(typeof v === 'object' && v.toString ? v.toString() : v));
+
+// e.g. PBS-7K2M-Q9XA-4T (bookings are referenced by this code in the app and support)
+const newBookingCode = () => {
+  const bytes = crypto.randomBytes(10);
+  const chars = Array.from(bytes, (b) => CODE_ALPHABET[b % CODE_ALPHABET.length]).join('');
+  return `PBS-${chars.slice(0, 4)}-${chars.slice(4, 8)}-${chars.slice(8, 10)}`;
+};
+
+const bookingNotFound = () => new ApiError(404, 'Booking not found', undefined, 'BOOKING_NOT_FOUND');
+
+const invalidTransition = (status, action) =>
+  new ApiError(409, `This booking is ${status} and cannot be changed with ${action}`, { status, action }, 'INVALID_BOOKING_TRANSITION');
+
+const statusChanged = () =>
+  new ApiError(409, 'The booking was changed by someone else just now. Refresh and try again.', undefined, 'BOOKING_STATUS_CHANGED');
+
+const lockCustomer = (tx, userId) => tx.$queryRaw`SELECT id FROM users WHERE id = ${userId} FOR UPDATE`;
+
+// ---- Eligibility ------------------------------------------------------------------
+const assertSchedule = (scheduledAt, now, settings) => {
+  const earliest = now.getTime() + settings.minLeadMinutes * 60 * 1000;
+  const latest = now.getTime() + settings.maxAdvanceDays * 24 * 60 * 60 * 1000;
+  const t = scheduledAt.getTime();
+  if (t < earliest) {
+    throw new ApiError(
+      400,
+      `Choose a time at least ${settings.minLeadMinutes} minutes from now`,
+      [{ field: 'scheduledAt', message: 'Too early' }],
+      'BOOKING_TIME_TOO_SOON'
+    );
+  }
+  if (t > latest) {
+    throw new ApiError(
+      400,
+      `Bookings can be made at most ${settings.maxAdvanceDays} days ahead`,
+      [{ field: 'scheduledAt', message: 'Too far ahead' }],
+      'BOOKING_TIME_TOO_FAR'
+    );
+  }
+};
+
+// Why this provider's listing cannot be booked (empty = bookable). Internal only.
+const bookabilityReasons = ({ providerUser, hasProviderRole, listing }) => {
+  const reasons = [];
+  if (providerUser.status !== 'ACTIVE' || providerUser.deletedAt) reasons.push('PROVIDER_ACCOUNT_INACTIVE');
+  if (providerUser.providerProfile.verificationStatus !== 'APPROVED') reasons.push('PROVIDER_NOT_APPROVED');
+  if (!hasProviderRole) reasons.push('PROVIDER_ROLE_MISSING');
+  if (!listing) reasons.push('LISTING_NOT_FOUND');
+  else {
+    if (listing.status !== 'PUBLISHED') reasons.push(`LISTING_${listing.status}`);
+    if (!listing.approvedAt) reasons.push('LISTING_NOT_APPROVED');
+  }
+  return reasons;
+};
+
+const LISTING_SELECT = {
+  id: true,
+  title: true,
+  slug: true,
+  serviceType: true,
+  status: true,
+  approvedAt: true,
+  pricingModel: true,
+  basePrice: true,
+  currency: true,
+};
+
+const loadOwnAddressWithLocation = async (prisma, customerId, addressId) => {
+  const address = await prisma.userAddress.findFirst({ where: { id: BigInt(addressId), userId: customerId } });
+  if (!address) throw new ApiError(404, 'Saved address not found', undefined, 'ADDRESS_NOT_FOUND');
+  const lat = toNum(address.latitude);
+  const lng = toNum(address.longitude);
+  if (lat === null || lng === null || isNullIsland(lat, lng)) {
+    throw new ApiError(
+      400,
+      'This saved address has no map location. Add a location to the address first.',
+      [{ field: 'addressId', message: 'Address has no coordinates' }],
+      'ADDRESS_LOCATION_MISSING'
+    );
+  }
+  return { address, lat, lng };
+};
+
+// ---- Events -----------------------------------------------------------------------
+const eventData = ({ bookingId, eventType, fromStatus, toStatus, actorUserId, actorRole, reason = null, metadata = null }) => ({
+  bookingId,
+  eventType,
+  fromStatus,
+  toStatus,
+  actorUserId,
+  actorRole,
+  reason,
+  metadata: metadata ? JSON.stringify(metadata) : null,
+});
+
+// ---- Create -----------------------------------------------------------------------
+const create = async ({ userId, publicId, data }, deps = {}) => {
+  const prisma = deps.prisma || getPrisma();
+  const now = deps.now ? deps.now() : new Date();
+  const settings = await rules.loadBookingSettings({ ...deps, prisma });
+  const customerId = BigInt(userId);
+
+  assertSchedule(data.scheduledAt, now, settings);
+
+  const catalog = await findDiscoverableService(prisma, publicId);
+  if (!catalog) throw new ApiError(404, 'Service not found', undefined, 'SERVICE_NOT_FOUND');
+
+  const providerUser = await prisma.user.findUnique({
+    where: { publicId: data.providerPublicId },
+    select: { id: true, publicId: true, fullName: true, status: true, deletedAt: true, providerProfile: { select: { id: true, verificationStatus: true } } },
+  });
+  if (!providerUser || !providerUser.providerProfile) throw new ApiError(404, 'Provider not found', undefined, 'PROVIDER_NOT_FOUND');
+  if (providerUser.id === customerId) {
+    throw new ApiError(409, 'You cannot book your own service', undefined, 'CANNOT_BOOK_OWN_SERVICE');
+  }
+
+  const [listing, providerRole] = await Promise.all([
+    prisma.serviceListing.findFirst({ where: { providerId: providerUser.providerProfile.id, serviceCatalogId: catalog.id }, select: LISTING_SELECT }),
+    prisma.userRole.findFirst({ where: { userId: providerUser.id, role: { roleKey: SERVICE_PROVIDER } }, select: { roleId: true } }),
+  ]);
+  const reasons = bookabilityReasons({ providerUser, hasProviderRole: Boolean(providerRole), listing });
+  if (reasons.length) {
+    const err = new ApiError(409, 'This provider is not taking bookings for this service right now', undefined, 'PROVIDER_NOT_AVAILABLE');
+    err.internalReasons = reasons; // for logs/tests only, never sent to the client
+    throw err;
+  }
+
+  const { address, lat, lng } = await loadOwnAddressWithLocation(prisma, customerId, data.addressId);
+
+  // Coverage: exactly the discovery rule, for this one listing.
+  const { settings: discovery } = await (deps.getSettings || getDiscoverySettings)({ prisma });
+  const radiusKm = discovery.technicalMaxRadiusKm;
+  const covered = await prisma.$queryRaw(
+    buildCandidatesSql({
+      serviceCatalogId: catalog.id,
+      listingId: listing.id,
+      lat,
+      lng,
+      excludeUserId: customerId,
+      searchRadiusKm: radiusKm,
+      box: boundingBox(lat, lng, radiusKm),
+      limit: 1,
+    })
+  );
+  if (!covered.length) {
+    throw new ApiError(409, 'This provider does not serve the selected address', undefined, 'OUTSIDE_SERVICE_AREA');
+  }
+
+  const customer = await prisma.user.findUnique({ where: { id: customerId }, select: { fullName: true, phone: true } });
+  const addressSnapshot = JSON.stringify(rules.buildAddressSnapshot(address, customer || {}, now));
+  const serviceSnapshot = JSON.stringify(rules.buildServiceSnapshot({ catalog, listing, providerUser }, now));
+  const key = data.idempotencyKey ?? null;
+
+  const attempt = () =>
+    prisma.$transaction(async (tx) => {
+      await lockCustomer(tx, customerId);
+
+      if (key) {
+        const previous = await tx.serviceBooking.findFirst({ where: { customerId, idempotencyKey: key } });
+        if (previous) {
+          const same =
+            previous.serviceId === listing.id &&
+            previous.addressId === address.id &&
+            new Date(previous.scheduledAt).getTime() === data.scheduledAt.getTime();
+          if (!same) {
+            throw new ApiError(409, 'This idempotencyKey was already used for a different booking request', undefined, 'IDEMPOTENCY_KEY_REUSED');
+          }
+          return { row: previous, created: false };
+        }
+      }
+
+      const duplicate = await tx.serviceBooking.findFirst({
+        where: { customerId, serviceId: listing.id, scheduledAt: data.scheduledAt, status: { in: rules.OPEN_STATUSES } },
+        select: { id: true, bookingCode: true },
+      });
+      if (duplicate) {
+        throw new ApiError(
+          409,
+          'You already have a booking with this provider at this time',
+          { bookingId: Number(duplicate.id), bookingCode: duplicate.bookingCode },
+          'DUPLICATE_BOOKING'
+        );
+      }
+
+      const open = await tx.serviceBooking.count({ where: { customerId, status: 'REQUESTED' } });
+      if (open >= settings.maxOpenRequests) {
+        throw new ApiError(
+          409,
+          `You can have at most ${settings.maxOpenRequests} booking requests waiting for a provider`,
+          undefined,
+          'BOOKING_LIMIT'
+        );
+      }
+
+      const row = await tx.serviceBooking.create({
+        data: {
+          bookingCode: newBookingCode(),
+          serviceId: listing.id,
+          customerId,
+          providerId: providerUser.providerProfile.id,
+          scheduledAt: data.scheduledAt,
+          addressId: address.id,
+          addressSnapshot,
+          serviceSnapshot,
+          pricingModel: listing.pricingModel,
+          listedPrice: rules.listedPriceFor(listing.pricingModel, listing.basePrice),
+          currency: listing.currency || 'INR',
+          status: 'REQUESTED',
+          customerNote: data.customerNote ?? null,
+          idempotencyKey: key,
+        },
+      });
+      await tx.serviceBookingEvent.create({
+        data: eventData({
+          bookingId: row.id,
+          eventType: rules.EVENT_TYPES.CREATED,
+          fromStatus: null,
+          toStatus: 'REQUESTED',
+          actorUserId: customerId,
+          actorRole: 'CUSTOMER',
+          metadata: { bookingCode: row.bookingCode, pricingModel: row.pricingModel, scheduledAt: data.scheduledAt.toISOString() },
+        }),
+      });
+      return { row, created: true };
+    });
+
+  let result;
+  for (let i = 1; ; i += 1) {
+    try {
+      result = await attempt();
+      break;
+    } catch (err) {
+      // Unique-key race: same idempotency key sent twice at once (the second sees the first
+      // after a retry), or - practically never - a booking code collision.
+      if (err.code === 'P2002' && i < CODE_ATTEMPTS) continue;
+      throw err;
+    }
+  }
+  return { booking: rules.toCustomerBookingDto(result.row, { now, settings }), created: result.created };
+};
+
+// ---- Lists ------------------------------------------------------------------------
+const listWhere = (owner, query) => {
+  const where = { ...owner };
+  if (query.status) where.status = query.status;
+  if (query.scheduledFrom || query.scheduledTo) {
+    where.scheduledAt = {};
+    if (query.scheduledFrom) where.scheduledAt.gte = query.scheduledFrom;
+    if (query.scheduledTo) where.scheduledAt.lte = query.scheduledTo;
+  }
+  return where;
+};
+
+const page = async (prisma, where, query) => {
+  const { page: p = 1, pageSize = 20 } = query;
+  const [rows, total] = await Promise.all([
+    prisma.serviceBooking.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], skip: (p - 1) * pageSize, take: pageSize }),
+    prisma.serviceBooking.count({ where }),
+  ]);
+  return { rows, pagination: { page: p, pageSize, total } };
+};
+
+const listForCustomer = async ({ userId, query }, deps = {}) => {
+  const prisma = deps.prisma || getPrisma();
+  const now = deps.now ? deps.now() : new Date();
+  const settings = await rules.loadBookingSettings({ ...deps, prisma });
+  const { rows, pagination } = await page(prisma, listWhere({ customerId: BigInt(userId) }, query), query);
+  return { items: rows.map((r) => rules.toCustomerBookingDto(r, { now, settings })), pagination };
+};
+
+const loadBookingEvents = (prisma, bookingId) =>
+  prisma.serviceBookingEvent && typeof prisma.serviceBookingEvent.findMany === 'function'
+    ? prisma.serviceBookingEvent.findMany({ where: { bookingId }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] })
+    : Promise.resolve([]);
+
+const getForCustomer = async ({ userId, bookingId }, deps = {}) => {
+  const prisma = deps.prisma || getPrisma();
+  const now = deps.now ? deps.now() : new Date();
+  const settings = await rules.loadBookingSettings({ ...deps, prisma });
+  const row = await prisma.serviceBooking.findFirst({ where: { id: BigInt(bookingId), customerId: BigInt(userId) } });
+  if (!row) throw bookingNotFound();
+  const events = await loadBookingEvents(prisma, row.id);
+  return rules.toCustomerBookingDto(row, { now, settings, events });
+};
+
+const listForProvider = async ({ userId, query }, deps = {}) => {
+  const prisma = deps.prisma || getPrisma();
+  const now = deps.now ? deps.now() : new Date();
+  const profile = await getProviderProfile(prisma, userId);
+  const { rows, pagination } = await page(prisma, listWhere({ providerId: profile.id }, query), query);
+  return { items: rows.map((r) => rules.toProviderBookingDto(r, { now })), pagination };
+};
+
+const getForProvider = async ({ userId, bookingId }, deps = {}) => {
+  const prisma = deps.prisma || getPrisma();
+  const now = deps.now ? deps.now() : new Date();
+  const profile = await getProviderProfile(prisma, userId);
+  const row = await prisma.serviceBooking.findFirst({ where: { id: BigInt(bookingId), providerId: profile.id } });
+  if (!row) throw bookingNotFound();
+  const events = await loadBookingEvents(prisma, row.id);
+  return rules.toProviderBookingDto(row, { now, events });
+};
+
+// ---- Provider decisions & execution -----------------------------------------------
+const assertProviderEligible = async (prisma, userId, profile) => {
+  if (profile.verificationStatus !== 'APPROVED') {
+    throw new ApiError(403, 'Your service provider profile must be approved to manage bookings', undefined, 'PROVIDER_NOT_APPROVED');
+  }
+  const uid = BigInt(userId);
+  const [user, role] = await Promise.all([
+    prisma.user.findUnique({ where: { id: uid }, select: { status: true, deletedAt: true } }),
+    prisma.userRole.findFirst({ where: { userId: uid, role: { roleKey: SERVICE_PROVIDER } }, select: { roleId: true } }),
+  ]);
+  if (!user || user.status !== 'ACTIVE' || user.deletedAt || !role) {
+    throw new ApiError(403, 'An active service provider account is required', undefined, 'PROVIDER_NOT_ACTIVE');
+  }
+};
+
+const assertStillBookable = async (tx, booking, profileId) => {
+  const listing = await tx.serviceListing.findUnique({
+    where: { id: booking.serviceId },
+    select: {
+      id: true,
+      providerId: true,
+      serviceCatalogId: true,
+      status: true,
+      approvedAt: true,
+      serviceCatalog: { select: { id: true, status: true, isPublished: true, category: { select: { isActive: true, categoryType: true } } } },
+    },
+  });
+  const owned = listing && (listing.providerId === undefined || listing.providerId === profileId);
+  const ok = owned && listing.status === 'PUBLISHED' && listing.approvedAt && catalogEligibility(listing.serviceCatalog).eligible;
+  if (!ok) {
+    throw new ApiError(
+      409,
+      'This service listing is not bookable any more (paused, rejected or the service was withdrawn). Reject the request instead.',
+      undefined,
+      'BOOKING_NO_LONGER_ELIGIBLE'
+    );
+  }
+  return listing;
+};
+
+const assertCoverageValid = async (prisma, booking, listing, deps) => {
+  const snap = rules.parseJson(booking.addressSnapshot);
+  const lat = toNum(snap?.latitude);
+  const lng = toNum(snap?.longitude);
+  if (lat === null || lng === null || isNullIsland(lat, lng)) return;
+  const { settings: discovery } = await (deps.getSettings || getDiscoverySettings)({ prisma });
+  const radiusKm = discovery.technicalMaxRadiusKm;
+  const covered = await prisma.$queryRaw(
+    buildCandidatesSql({
+      serviceCatalogId: listing.serviceCatalogId ?? listing.serviceCatalog?.id,
+      listingId: listing.id ?? booking.serviceId,
+      lat,
+      lng,
+      excludeUserId: booking.customerId,
+      searchRadiusKm: radiusKm,
+      box: boundingBox(lat, lng, radiusKm),
+      limit: 1,
+    })
+  );
+  if (!covered.length) {
+    throw new ApiError(
+      409,
+      'This booking address is no longer inside your service coverage area. Reject the request instead.',
+      undefined,
+      'OUTSIDE_SERVICE_AREA'
+    );
+  }
+};
+
+const decide = async ({ userId, bookingId, action, reason = null }, deps = {}) => {
+  const prisma = deps.prisma || getPrisma();
+  const now = deps.now ? deps.now() : new Date();
+  const rule = rules.TRANSITIONS[action];
+  const profile = await getProviderProfile(prisma, userId);
+  const actorUserId = BigInt(userId);
+  if (action === 'ACCEPT') await assertProviderEligible(prisma, userId, profile);
+
+  const row = await prisma.$transaction(async (tx) => {
+    const booking = await tx.serviceBooking.findFirst({ where: { id: BigInt(bookingId), providerId: profile.id } });
+    if (!booking) throw bookingNotFound();
+    if (!rule.from.includes(booking.status)) throw invalidTransition(booking.status, action);
+    if (action === 'ACCEPT') {
+      if (new Date(booking.scheduledAt).getTime() <= now.getTime()) {
+        throw new ApiError(409, 'The booking time has passed; it can no longer be accepted', undefined, 'BOOKING_EXPIRED');
+      }
+      const listing = await assertStillBookable(tx, booking, profile.id);
+      await assertCoverageValid(prisma, booking, listing, deps);
+    }
+    const updated = await tx.serviceBooking.updateMany({
+      where: { id: booking.id, providerId: profile.id, status: booking.status },
+      data: { status: rule.to, respondedAt: now, statusReason: action === 'REJECT' ? reason : null },
+    });
+    if (updated.count !== 1) throw statusChanged();
+    await tx.serviceBookingEvent.create({
+      data: eventData({
+        bookingId: booking.id,
+        eventType: rule.eventType,
+        fromStatus: booking.status,
+        toStatus: rule.to,
+        actorUserId,
+        actorRole: rule.actorRole,
+        reason: action === 'REJECT' ? reason : null,
+      }),
+    });
+    return tx.serviceBooking.findFirst({ where: { id: booking.id, providerId: profile.id } });
+  });
+  const events = await loadBookingEvents(prisma, row.id);
+  return rules.toProviderBookingDto(row, { now, events });
+};
+
+const accept = (args, deps) => decide({ ...args, action: 'ACCEPT' }, deps);
+const reject = (args, deps) => decide({ ...args, action: 'REJECT' }, deps);
+
+const transitionExecution = async ({ userId, bookingId, action, note = null }, deps = {}) => {
+  const prisma = deps.prisma || getPrisma();
+  const now = deps.now ? deps.now() : new Date();
+  const rule = rules.TRANSITIONS[action];
+  const profile = await getProviderProfile(prisma, userId);
+  await assertProviderEligible(prisma, userId, profile);
+  const actorUserId = BigInt(userId);
+
+  const row = await prisma.$transaction(async (tx) => {
+    const booking = await tx.serviceBooking.findFirst({ where: { id: BigInt(bookingId), providerId: profile.id } });
+    if (!booking) throw bookingNotFound();
+    if (!rule.from.includes(booking.status)) throw invalidTransition(booking.status, action);
+
+    const updated = await tx.serviceBooking.updateMany({
+      where: { id: booking.id, providerId: profile.id, status: booking.status },
+      data: { status: rule.to, statusReason: note },
+    });
+    if (updated.count !== 1) throw statusChanged();
+    await tx.serviceBookingEvent.create({
+      data: eventData({
+        bookingId: booking.id,
+        eventType: rule.eventType,
+        fromStatus: booking.status,
+        toStatus: rule.to,
+        actorUserId,
+        actorRole: rule.actorRole,
+        reason: note,
+      }),
+    });
+    return tx.serviceBooking.findFirst({ where: { id: booking.id, providerId: profile.id } });
+  });
+  const events = await loadBookingEvents(prisma, row.id);
+  return rules.toProviderBookingDto(row, { now, events });
+};
+
+const start = (args, deps) => transitionExecution({ ...args, action: 'START' }, deps);
+
+const updateProgress = async ({ userId, bookingId, note }, deps = {}) => {
+  const prisma = deps.prisma || getPrisma();
+  const now = deps.now ? deps.now() : new Date();
+  const profile = await getProviderProfile(prisma, userId);
+  await assertProviderEligible(prisma, userId, profile);
+  const actorUserId = BigInt(userId);
+
+  const row = await prisma.$transaction(async (tx) => {
+    const booking = await tx.serviceBooking.findFirst({ where: { id: BigInt(bookingId), providerId: profile.id } });
+    if (!booking) throw bookingNotFound();
+    if (booking.status !== 'IN_PROGRESS') throw invalidTransition(booking.status, 'PROGRESS');
+
+    const updated = await tx.serviceBooking.updateMany({
+      where: { id: booking.id, providerId: profile.id, status: 'IN_PROGRESS' },
+      data: { statusReason: note },
+    });
+    if (updated.count !== 1) throw statusChanged();
+    await tx.serviceBookingEvent.create({
+      data: eventData({
+        bookingId: booking.id,
+        eventType: rules.EVENT_TYPES.PROGRESS_UPDATED,
+        fromStatus: 'IN_PROGRESS',
+        toStatus: 'IN_PROGRESS',
+        actorUserId,
+        actorRole: 'SERVICE_PROVIDER',
+        reason: note,
+      }),
+    });
+    return tx.serviceBooking.findFirst({ where: { id: booking.id, providerId: profile.id } });
+  });
+  const events = await loadBookingEvents(prisma, row.id);
+  return rules.toProviderBookingDto(row, { now, events });
+};
+
+// ---- Customer cancellation --------------------------------------------------------
+const cancel = async ({ userId, bookingId, reason = null }, deps = {}) => {
+  const prisma = deps.prisma || getPrisma();
+  const now = deps.now ? deps.now() : new Date();
+  const settings = await rules.loadBookingSettings({ ...deps, prisma });
+  const customerId = BigInt(userId);
+  const rule = rules.TRANSITIONS.CANCEL;
+
+  const result = await prisma.$transaction(async (tx) => {
+    const booking = await tx.serviceBooking.findFirst({ where: { id: BigInt(bookingId), customerId } });
+    if (!booking) throw bookingNotFound();
+    // Repeated cancel (e.g. a network retry): nothing changes, no second event.
+    if (booking.status === 'CANCELLED') return { row: booking, alreadyCancelled: true };
+    const check = rules.cancellationCheck(booking, now, settings);
+    if (!check.allowed) {
+      if (check.reason === 'CANCELLATION_WINDOW_CLOSED') {
+        throw new ApiError(
+          409,
+          `An accepted booking can be cancelled until ${settings.cancelCutoffMinutes} minutes before its start time`,
+          { cancelDeadline: check.deadline.toISOString() },
+          'CANCELLATION_WINDOW_CLOSED'
+        );
+      }
+      throw invalidTransition(booking.status, 'CANCEL');
+    }
+    const updated = await tx.serviceBooking.updateMany({
+      where: { id: booking.id, customerId, status: booking.status },
+      data: { status: rule.to, cancelledAt: now, cancelledBy: 'CUSTOMER', statusReason: reason },
+    });
+    if (updated.count !== 1) throw statusChanged();
+    await tx.serviceBookingEvent.create({
+      data: eventData({
+        bookingId: booking.id,
+        eventType: rule.eventType,
+        fromStatus: booking.status,
+        toStatus: rule.to,
+        actorUserId: customerId,
+        actorRole: rule.actorRole,
+        reason,
+      }),
+    });
+    return { row: await tx.serviceBooking.findFirst({ where: { id: booking.id, customerId } }), alreadyCancelled: false };
+  });
+  return { booking: rules.toCustomerBookingDto(result.row, { now, settings }), alreadyCancelled: result.alreadyCancelled };
+};
+
+module.exports = {
+  create,
+  listForCustomer,
+  getForCustomer,
+  cancel,
+  listForProvider,
+  getForProvider,
+  accept,
+  reject,
+  start,
+  updateProgress,
+  bookabilityReasons,
+  assertSchedule,
+  newBookingCode,
+};

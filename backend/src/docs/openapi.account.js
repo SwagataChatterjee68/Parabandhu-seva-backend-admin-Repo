@@ -1,0 +1,146 @@
+// OpenAPI paths for account deletion and the privacy policy.
+// Merged into the main spec by src/docs/openapi.js.
+const json = (example) => ({ 'application/json': { example } });
+
+const buildAccountDocs = ({ errorRef, commonAuthErrors }) => {
+  const appAuth = [{ AppBearerAuth: [] }];
+  const adminAuth = [{ AdminBearerAuth: [] }];
+  const blocker = { code: 'ACTIVE_BOOKINGS', message: 'You have a confirmed service booking. Cancel it or wait until it is over.', count: 1 };
+  const adminAccount = errorRef('The account has admin access', {
+    success: false,
+    message: 'This account has admin access and cannot be deleted from the app.',
+    code: 'ADMIN_ACCOUNT',
+  });
+  const policy = {
+    title: 'Privacy Policy',
+    content: 'This policy explains...\n\n## Information we collect\nYour name and phone number.',
+    effectiveDate: '2027-01-01',
+  };
+  const adminView = { policy, version: '3f2a9c0d1b7e4a55', updatedAt: '2026-12-21T09:00:00.000Z', updatedBy: { fullName: 'Asha Roy' }, canEdit: true };
+
+  return {
+    tags: [{ name: 'Privacy Policy', description: 'Public privacy policy, maintained in the Admin panel' }],
+    paths: {
+      '/api/users/me/deletion-check': {
+        get: {
+          tags: ['Users & Marketplace Roles'],
+          summary: 'Can this account be deleted now, and how to confirm it',
+          description:
+            'Call before showing the confirmation screen. Changes nothing. `confirmWith` lists what the account can confirm with: `password`, `google` or both.',
+          security: appAuth,
+          responses: {
+            200: {
+              description: 'Result',
+              content: json({ success: true, message: 'Account deletion check', data: { canDelete: false, confirmWith: ['password'], blockers: [blocker] } }),
+            },
+            ...commonAuthErrors,
+            403: adminAccount,
+          },
+        },
+      },
+      '/api/users/me/delete-account': {
+        post: {
+          tags: ['Users & Marketplace Roles'],
+          summary: 'Delete own account permanently',
+          description:
+            'Send exactly one of `password` or `idToken` (a Google/Firebase ID token of the linked account). Removes personal data, closes open requests, job posts and applications, and ends every session. Cannot be undone.',
+          security: appAuth,
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: { type: 'object', additionalProperties: false, properties: { password: { type: 'string' }, idToken: { type: 'string' } } },
+                example: { password: 'Secret123' },
+              },
+            },
+          },
+          responses: {
+            200: { description: 'Deleted', content: json({ success: true, message: 'Your account has been deleted.', data: { deleted: true } }) },
+            400: errorRef('Validation error, INVALID_CURRENT_PASSWORD, PASSWORD_NOT_SET, GOOGLE_NOT_LINKED or GOOGLE_ACCOUNT_MISMATCH', {
+              success: false,
+              message: 'Password is incorrect',
+              code: 'INVALID_CURRENT_PASSWORD',
+            }),
+            ...commonAuthErrors,
+            403: adminAccount,
+            409: errorRef('Open items must be finished first; `details` lists the blockers', {
+              success: false,
+              message: 'Your account cannot be deleted yet. Please finish the open items first.',
+              code: 'ACCOUNT_DELETION_BLOCKED',
+              details: [blocker],
+            }),
+          },
+        },
+      },
+      '/api/privacy-policy': {
+        get: {
+          tags: ['Privacy Policy'],
+          summary: 'The current privacy policy (no login)',
+          description: '`content` is the full plain text; `sections` is the same text split at its `## ` headings. The first section may have `heading: null`.',
+          security: [],
+          responses: {
+            200: {
+              description: 'Privacy policy',
+              content: json({
+                success: true,
+                message: 'Privacy policy',
+                data: {
+                  ...policy,
+                  sections: [
+                    { heading: null, body: 'This policy explains...' },
+                    { heading: 'Information we collect', body: 'Your name and phone number.' },
+                  ],
+                  updatedAt: '2026-12-21T09:00:00.000Z',
+                },
+              }),
+            },
+            404: errorRef('Nothing published yet', { success: false, message: 'The privacy policy has not been published yet.', code: 'PRIVACY_POLICY_NOT_PUBLISHED' }),
+          },
+        },
+      },
+      '/api/admin/settings/privacy-policy': {
+        get: {
+          tags: ['Privacy Policy'],
+          summary: 'Current policy and its save version (any admin)',
+          security: adminAuth,
+          responses: {
+            200: { description: '`policy` is null until the first save', content: json({ success: true, message: 'Privacy policy', data: adminView }) },
+            ...commonAuthErrors,
+          },
+        },
+        put: {
+          tags: ['Privacy Policy'],
+          summary: 'Save the policy; live in the app immediately (Super Admin)',
+          security: adminAuth,
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  additionalProperties: false,
+                  required: ['title', 'content', 'effectiveDate', 'expectedVersion'],
+                  properties: {
+                    title: { type: 'string', minLength: 3, maxLength: 150 },
+                    content: { type: 'string', minLength: 50, maxLength: 100000 },
+                    effectiveDate: { type: 'string', format: 'date' },
+                    expectedVersion: { type: 'string', description: '`version` from the GET' },
+                  },
+                },
+              },
+            },
+          },
+          responses: {
+            200: { description: 'Saved', content: json({ success: true, message: 'Privacy policy saved', data: { ...adminView, changed: ['content'] } }) },
+            400: errorRef('Validation error'),
+            ...commonAuthErrors,
+            403: errorRef('Super Admin required', { success: false, message: 'Super Admin access required', code: 'SUPER_ADMIN_REQUIRED' }),
+            409: errorRef('Changed by someone else since it was loaded (SETTINGS_CHANGED)'),
+          },
+        },
+      },
+    },
+  };
+};
+
+module.exports = { buildAccountDocs };

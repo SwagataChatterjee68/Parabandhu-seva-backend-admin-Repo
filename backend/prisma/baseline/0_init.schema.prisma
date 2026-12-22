@@ -1,0 +1,1813 @@
+// FROZEN SNAPSHOT - do not edit. schema.prisma exactly as it matched the 0_init baseline
+// (before the first feature migration). tests/prismaBaseline.test.js compares databases
+// built from 0_init ONLY with this file. The live schema is prisma/schema.prisma.
+generator client {
+  provider = "prisma-client-js"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "mysql"
+}
+
+// ---------------------------------------------------------------------------
+// Generated from the ACTUAL database (prisma db pull on parabandhu_seva_test),
+// then refined with Prisma-side names only (@@map / @map keep every real table
+// and column name). See README "Prisma ORM" before editing.
+//
+// Database features Prisma cannot model are recorded as annotations and checked
+// against the database by tests/prismaSchema.test.js:
+//   /// @check <name>: <clause>     a CHECK constraint on the table
+//   /// @onUpdate CURRENT_TIMESTAMP  the DATABASE updates this column on every UPDATE
+//                                    (do not replace with @updatedAt)
+//   /// @json                        JSON stored as LONGTEXT and validated by JSON_VALID
+// ---------------------------------------------------------------------------
+
+model AdApproval {
+  id          BigInt             @id @default(autoincrement()) @db.UnsignedBigInt
+  adId        BigInt             @map("ad_id") @db.UnsignedBigInt
+  adminUserId BigInt?            @map("admin_user_id") @db.UnsignedBigInt
+  decision    AdApprovalDecision
+  remarks     String?            @db.VarChar(500)
+  decidedAt   DateTime           @default(now()) @map("decided_at")
+  ad          Advertisement      @relation(fields: [adId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_ad_approvals_ad")
+
+  @@index([adId, decidedAt], map: "idx_ad_approvals_ad")
+  @@map("ad_approvals")
+}
+
+model AdminAuditLog {
+  id          BigInt     @id @default(autoincrement()) @db.UnsignedBigInt
+  adminUserId BigInt?    @map("admin_user_id") @db.UnsignedBigInt
+  action      String     @db.VarChar(120)
+  targetType  String?    @map("target_type") @db.VarChar(80)
+  targetId    BigInt?    @map("target_id") @db.UnsignedBigInt
+  ipAddress   String?    @map("ip_address") @db.VarChar(45)
+  userAgent   String?    @map("user_agent") @db.VarChar(500)
+  /// @json
+  metadata    String?    @db.LongText
+  createdAt   DateTime   @default(now()) @map("created_at")
+  adminUser   AdminUser? @relation(fields: [adminUserId], references: [id], onUpdate: Restrict, map: "fk_admin_audit_admin")
+
+  @@index([adminUserId, createdAt], map: "idx_admin_audit_admin_time")
+  @@index([targetType, targetId, createdAt], map: "idx_admin_audit_target")
+  @@map("admin_audit_logs")
+}
+
+model AdminPermission {
+  id                   BigInt                @id @default(autoincrement()) @db.UnsignedBigInt
+  permissionKey        String                @unique(map: "permission_key") @map("permission_key") @db.VarChar(120)
+  description          String?               @db.VarChar(255)
+  adminRolePermissions AdminRolePermission[]
+
+  @@map("admin_permissions")
+}
+
+model AdminRolePermission {
+  roleId       BigInt          @map("role_id") @db.UnsignedBigInt
+  permissionId BigInt          @map("permission_id") @db.UnsignedBigInt
+  permission   AdminPermission @relation(fields: [permissionId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_admin_role_permissions_permission")
+  role         AdminRole       @relation(fields: [roleId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_admin_role_permissions_role")
+
+  @@id([roleId, permissionId])
+  @@index([permissionId], map: "fk_admin_role_permissions_permission")
+  @@map("admin_role_permissions")
+}
+
+model AdminRole {
+  id                   BigInt                @id @default(autoincrement()) @db.UnsignedBigInt
+  roleName             String                @unique(map: "role_name") @map("role_name") @db.VarChar(80)
+  description          String?               @db.VarChar(255)
+  adminRolePermissions AdminRolePermission[]
+  adminUserRoles       AdminUserRole[]
+
+  @@map("admin_roles")
+}
+
+model AdminUserRole {
+  adminUserId BigInt    @map("admin_user_id") @db.UnsignedBigInt
+  roleId      BigInt    @map("role_id") @db.UnsignedBigInt
+  adminUser   AdminUser @relation(fields: [adminUserId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_admin_user_roles_admin")
+  role        AdminRole @relation(fields: [roleId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_admin_user_roles_role")
+
+  @@id([adminUserId, roleId])
+  @@index([roleId], map: "fk_admin_user_roles_role")
+  @@map("admin_user_roles")
+}
+
+model AdminUser {
+  id             BigInt          @id @default(autoincrement()) @db.UnsignedBigInt
+  userId         BigInt          @unique(map: "user_id") @map("user_id") @db.UnsignedBigInt
+  status         AdminUserStatus @default(ACTIVE)
+  createdAt      DateTime        @default(now()) @map("created_at")
+  adminAuditLogs AdminAuditLog[]
+  adminUserRoles AdminUserRole[]
+  user           User            @relation(fields: [userId], references: [id], onUpdate: Restrict, map: "fk_admin_users_user")
+
+  @@map("admin_users")
+}
+
+/// @check chk_ad_dates: `ends_at` is null or `starts_at` is null or `ends_at` > `starts_at`
+model Advertisement {
+  id          BigInt              @id @default(autoincrement()) @db.UnsignedBigInt
+  ownerUserId BigInt              @map("owner_user_id") @db.UnsignedBigInt
+  title       String              @db.VarChar(180)
+  imageUrl    String              @map("image_url") @db.VarChar(500)
+  targetUrl   String?             @map("target_url") @db.VarChar(500)
+  placement   String              @db.VarChar(60)
+  startsAt    DateTime?           @map("starts_at")
+  endsAt      DateTime?           @map("ends_at")
+  status      AdvertisementStatus @default(PENDING_APPROVAL)
+  createdAt   DateTime            @default(now()) @map("created_at")
+  adApprovals AdApproval[]
+  ownerUser   User                @relation(fields: [ownerUserId], references: [id], onUpdate: Restrict, map: "fk_ads_owner")
+
+  @@index([ownerUserId], map: "fk_ads_owner")
+  @@index([status, startsAt, endsAt], map: "idx_ads_status_dates")
+  @@map("advertisements")
+}
+
+/// @check chk_advocate_appointment_fee: `fee` >= 0
+model AdvocateAppointment {
+  id               BigInt                              @id @default(autoincrement()) @db.UnsignedBigInt
+  appointmentCode  String                              @unique(map: "appointment_code") @map("appointment_code") @db.VarChar(32)
+  advocateId       BigInt                              @map("advocate_id") @db.UnsignedBigInt
+  clientId         BigInt                              @map("client_id") @db.UnsignedBigInt
+  appointmentAt    DateTime                            @map("appointment_at")
+  consultationType AdvocateAppointmentConsultationType @default(IN_PERSON) @map("consultation_type")
+  fee              Decimal                             @db.Decimal(12, 2)
+  status           AdvocateAppointmentStatus           @default(PENDING)
+  clientNote       String?                             @map("client_note") @db.Text
+  createdAt        DateTime                            @default(now()) @map("created_at")
+  advocate         AdvocateProfile                     @relation(fields: [advocateId], references: [id], onUpdate: Restrict, map: "fk_advocate_appointments_advocate")
+  client           User                                @relation(fields: [clientId], references: [id], onUpdate: Restrict, map: "fk_advocate_appointments_client")
+
+  @@index([clientId, appointmentAt], map: "idx_advocate_appointments_client")
+  @@index([advocateId, appointmentAt, status], map: "idx_advocate_appointments_schedule")
+  @@map("advocate_appointments")
+}
+
+/// @check chk_advocate_slot: `slot_minutes` > 0
+/// @check chk_advocate_time: `end_time` > `start_time`
+/// @check chk_advocate_weekday: `weekday` between 0 and 6
+model AdvocateAvailability {
+  id          BigInt          @id @default(autoincrement()) @db.UnsignedBigInt
+  advocateId  BigInt          @map("advocate_id") @db.UnsignedBigInt
+  weekday     Int             @db.UnsignedTinyInt
+  startTime   DateTime        @map("start_time") @db.Time(0)
+  endTime     DateTime        @map("end_time") @db.Time(0)
+  slotMinutes Int             @default(30) @map("slot_minutes") @db.UnsignedSmallInt
+  isActive    Boolean         @default(true) @map("is_active")
+  advocate    AdvocateProfile @relation(fields: [advocateId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_advocate_availability_advocate")
+
+  @@index([advocateId, weekday, isActive], map: "idx_advocate_availability")
+  @@map("advocate_availability")
+}
+
+/// @check chk_advocate_fee: `consultation_fee` >= 0
+model AdvocateProfile {
+  id                   BigInt                            @id @default(autoincrement()) @db.UnsignedBigInt
+  userId               BigInt                            @unique(map: "user_id") @map("user_id") @db.UnsignedBigInt
+  practiceArea         String                            @map("practice_area") @db.VarChar(180)
+  qualification        String?                           @db.VarChar(255)
+  barRegistrationNo    String                            @unique(map: "bar_registration_no") @map("bar_registration_no") @db.VarChar(120)
+  courtName            String?                           @map("court_name") @db.VarChar(180)
+  consultationFee      Decimal                           @default(0.00) @map("consultation_fee") @db.Decimal(12, 2)
+  verificationStatus   AdvocateProfileVerificationStatus @default(PENDING) @map("verification_status")
+  createdAt            DateTime                          @default(now()) @map("created_at")
+  advocateAppointments AdvocateAppointment[]
+  advocateAvailability AdvocateAvailability[]
+  user                 User                              @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_advocate_profiles_user")
+
+  @@map("advocate_profiles")
+}
+
+model AuthSession {
+  id                BigInt                 @id @default(autoincrement()) @db.UnsignedBigInt
+  publicId          String                 @unique(map: "uq_auth_sessions_public_id") @map("public_id") @db.Char(36)
+  userId            BigInt                 @map("user_id") @db.UnsignedBigInt
+  sessionType       AuthSessionSessionType @map("session_type")
+  refreshTokenHash  String                 @unique(map: "uq_auth_sessions_refresh_hash") @map("refresh_token_hash") @db.Char(64)
+  previousTokenHash String?                @map("previous_token_hash") @db.Char(64)
+  userAgent         String?                @map("user_agent") @db.VarChar(500)
+  ipAddress         String?                @map("ip_address") @db.VarChar(45)
+  createdAt         DateTime               @default(now()) @map("created_at")
+  lastUsedAt        DateTime?              @map("last_used_at")
+  expiresAt         DateTime               @map("expires_at")
+  revokedAt         DateTime?              @map("revoked_at")
+  revokeReason      String?                @map("revoke_reason") @db.VarChar(40)
+  user              User                   @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_auth_sessions_user")
+
+  @@index([expiresAt], map: "idx_auth_sessions_expires")
+  @@index([previousTokenHash], map: "idx_auth_sessions_previous_hash")
+  @@index([userId, sessionType, revokedAt], map: "idx_auth_sessions_user")
+  @@map("auth_sessions")
+}
+
+/// @check chk_cart_item_price: `unit_price_snapshot` >= 0
+/// @check chk_cart_item_quantity: `quantity` > 0
+model CartItem {
+  id                BigInt  @id @default(autoincrement()) @db.UnsignedBigInt
+  cartId            BigInt  @map("cart_id") @db.UnsignedBigInt
+  productId         BigInt  @map("product_id") @db.UnsignedBigInt
+  quantity          Int     @db.UnsignedInt
+  unitPriceSnapshot Decimal @map("unit_price_snapshot") @db.Decimal(12, 2)
+  cart              Cart    @relation(fields: [cartId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_cart_items_cart")
+  product           Product @relation(fields: [productId], references: [id], onUpdate: Restrict, map: "fk_cart_items_product")
+
+  @@unique([cartId, productId], map: "uq_cart_product")
+  @@index([productId], map: "fk_cart_items_product")
+  @@map("cart_items")
+}
+
+model Cart {
+  id        BigInt     @id @default(autoincrement()) @db.UnsignedBigInt
+  userId    BigInt     @unique(map: "user_id") @map("user_id") @db.UnsignedBigInt
+  createdAt DateTime   @default(now()) @map("created_at")
+  /// @onUpdate CURRENT_TIMESTAMP
+  updatedAt DateTime   @default(now()) @map("updated_at")
+  cartItems CartItem[]
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_carts_user")
+
+  @@map("carts")
+}
+
+model Category {
+  id              BigInt               @id @default(autoincrement()) @db.UnsignedBigInt
+  parentId        BigInt?              @map("parent_id") @db.UnsignedBigInt
+  categoryType    CategoryCategoryType @map("category_type")
+  name            String               @db.VarChar(120)
+  slug            String               @db.VarChar(140)
+  description     String?              @db.Text
+  sortOrder       Int                  @default(0) @map("sort_order")
+  isActive        Boolean              @default(true) @map("is_active")
+  parent          Category?            @relation("CategoryParent", fields: [parentId], references: [id], onUpdate: Restrict, map: "fk_categories_parent")
+  children        Category[]           @relation("CategoryParent")
+  jobs            Job[]
+  products        Product[]
+  serviceListings ServiceListing[]
+
+  @@unique([categoryType, slug], map: "uq_categories_type_slug")
+  @@index([parentId], map: "idx_categories_parent")
+  @@map("categories")
+}
+
+/// @check chk_commission_fixed_fee: `fixed_fee` >= 0
+/// @check chk_commission_percent: `commission_percent` >= 0 and `commission_percent` <= 100
+model CommissionRule {
+  id                BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  serviceKey        String    @map("service_key") @db.VarChar(60)
+  commissionPercent Decimal   @map("commission_percent") @db.Decimal(5, 2)
+  fixedFee          Decimal   @default(0.00) @map("fixed_fee") @db.Decimal(12, 2)
+  effectiveFrom     DateTime  @map("effective_from")
+  effectiveUntil    DateTime? @map("effective_until")
+  isActive          Boolean   @default(true) @map("is_active")
+  createdAt         DateTime  @default(now()) @map("created_at")
+
+  @@index([serviceKey, isActive, effectiveFrom], map: "idx_commission_rules_lookup")
+  @@map("commission_rules")
+}
+
+/// @check chk_commission_amounts: `gross_amount` >= 0 and `commission_amount` >= 0 and `net_amount` >= 0
+model Commission {
+  id                        BigInt   @id @default(autoincrement()) @db.UnsignedBigInt
+  paymentId                 BigInt   @unique(map: "uq_commissions_payment") @map("payment_id") @db.UnsignedBigInt
+  payeeUserId               BigInt?  @map("payee_user_id") @db.UnsignedBigInt
+  grossAmount               Decimal  @map("gross_amount") @db.Decimal(12, 2)
+  commissionPercentSnapshot Decimal  @map("commission_percent_snapshot") @db.Decimal(5, 2)
+  commissionAmount          Decimal  @map("commission_amount") @db.Decimal(12, 2)
+  netAmount                 Decimal  @map("net_amount") @db.Decimal(12, 2)
+  createdAt                 DateTime @default(now()) @map("created_at")
+  payeeUser                 User?    @relation(fields: [payeeUserId], references: [id], onUpdate: Restrict, map: "fk_commissions_payee")
+  payment                   Payment  @relation(fields: [paymentId], references: [id], onUpdate: Restrict, map: "fk_commissions_payment")
+
+  @@index([payeeUserId], map: "fk_commissions_payee")
+  @@map("commissions")
+}
+
+model ConversationParticipant {
+  conversationId BigInt       @map("conversation_id") @db.UnsignedBigInt
+  userId         BigInt       @map("user_id") @db.UnsignedBigInt
+  joinedAt       DateTime     @default(now()) @map("joined_at")
+  lastReadAt     DateTime?    @map("last_read_at")
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_conversation_participants_conversation")
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_conversation_participants_user")
+
+  @@id([conversationId, userId])
+  @@index([userId, conversationId], map: "idx_conversation_participants_user")
+  @@map("conversation_participants")
+}
+
+model Conversation {
+  id                       BigInt                       @id @default(autoincrement()) @db.UnsignedBigInt
+  conversationType         ConversationConversationType @default(DIRECT) @map("conversation_type")
+  createdBy                BigInt?                      @map("created_by") @db.UnsignedBigInt
+  createdAt                DateTime                     @default(now()) @map("created_at")
+  conversationParticipants ConversationParticipant[]
+  creator                  User?                        @relation(fields: [createdBy], references: [id], onUpdate: Restrict, map: "fk_conversations_creator")
+  messages                 Message[]
+
+  @@index([createdBy], map: "fk_conversations_creator")
+  @@map("conversations")
+}
+
+/// @check chk_delivery_task_order: `task_type` = 'SHOPPING_ORDER' and `shopping_order_id` is not null and `food_order_id` is null or `task_type` = 'FOOD_ORDER' and `food_order_id` is not null and `shopping_order_id` is null
+model DeliveryTask {
+  id              BigInt               @id @default(autoincrement()) @db.UnsignedBigInt
+  taskCode        String               @unique(map: "task_code") @map("task_code") @db.VarChar(32)
+  taskType        DeliveryTaskTaskType @map("task_type")
+  shoppingOrderId BigInt?              @map("shopping_order_id") @db.UnsignedBigInt
+  foodOrderId     BigInt?              @map("food_order_id") @db.UnsignedBigInt
+  riderId         BigInt?              @map("rider_id") @db.UnsignedBigInt
+  status          DeliveryTaskStatus   @default(PENDING)
+  assignedAt      DateTime?            @map("assigned_at")
+  pickedUpAt      DateTime?            @map("picked_up_at")
+  deliveredAt     DateTime?            @map("delivered_at")
+  createdAt       DateTime             @default(now()) @map("created_at")
+  foodOrder       FoodOrder?           @relation(fields: [foodOrderId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_delivery_tasks_food_order")
+  rider           RiderProfile?        @relation(fields: [riderId], references: [id], onUpdate: Restrict, map: "fk_delivery_tasks_rider")
+  shoppingOrder   Order?               @relation(fields: [shoppingOrderId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_delivery_tasks_shopping_order")
+
+  @@index([foodOrderId], map: "fk_delivery_tasks_food_order")
+  @@index([shoppingOrderId], map: "fk_delivery_tasks_shopping_order")
+  @@index([riderId, status, createdAt], map: "idx_delivery_tasks_rider")
+  @@map("delivery_tasks")
+}
+
+/// @check chk_doctor_appointment_fee: `fee` >= 0
+model DoctorAppointment {
+  id               BigInt                            @id @default(autoincrement()) @db.UnsignedBigInt
+  appointmentCode  String                            @unique(map: "appointment_code") @map("appointment_code") @db.VarChar(32)
+  doctorId         BigInt                            @map("doctor_id") @db.UnsignedBigInt
+  patientId        BigInt                            @map("patient_id") @db.UnsignedBigInt
+  appointmentAt    DateTime                          @map("appointment_at")
+  consultationType DoctorAppointmentConsultationType @default(IN_PERSON) @map("consultation_type")
+  fee              Decimal                           @db.Decimal(12, 2)
+  status           DoctorAppointmentStatus           @default(PENDING)
+  patientNote      String?                           @map("patient_note") @db.Text
+  createdAt        DateTime                          @default(now()) @map("created_at")
+  doctor           DoctorProfile                     @relation(fields: [doctorId], references: [id], onUpdate: Restrict, map: "fk_doctor_appointments_doctor")
+  patient          User                              @relation(fields: [patientId], references: [id], onUpdate: Restrict, map: "fk_doctor_appointments_patient")
+
+  @@index([patientId, appointmentAt], map: "idx_doctor_appointments_patient")
+  @@index([doctorId, appointmentAt, status], map: "idx_doctor_appointments_schedule")
+  @@map("doctor_appointments")
+}
+
+/// @check chk_doctor_slot: `slot_minutes` > 0
+/// @check chk_doctor_time: `end_time` > `start_time`
+/// @check chk_doctor_weekday: `weekday` between 0 and 6
+model DoctorAvailability {
+  id          BigInt        @id @default(autoincrement()) @db.UnsignedBigInt
+  doctorId    BigInt        @map("doctor_id") @db.UnsignedBigInt
+  weekday     Int           @db.UnsignedTinyInt
+  startTime   DateTime      @map("start_time") @db.Time(0)
+  endTime     DateTime      @map("end_time") @db.Time(0)
+  slotMinutes Int           @default(30) @map("slot_minutes") @db.UnsignedSmallInt
+  isActive    Boolean       @default(true) @map("is_active")
+  doctor      DoctorProfile @relation(fields: [doctorId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_doctor_availability_doctor")
+
+  @@index([doctorId, weekday, isActive], map: "idx_doctor_availability")
+  @@map("doctor_availability")
+}
+
+/// @check chk_doctor_fee: `consultation_fee` >= 0
+model DoctorProfile {
+  id                 BigInt                          @id @default(autoincrement()) @db.UnsignedBigInt
+  userId             BigInt                          @unique(map: "user_id") @map("user_id") @db.UnsignedBigInt
+  specialization     String                          @db.VarChar(150)
+  qualification      String?                         @db.VarChar(255)
+  registrationNo     String                          @unique(map: "registration_no") @map("registration_no") @db.VarChar(120)
+  clinicName         String?                         @map("clinic_name") @db.VarChar(180)
+  consultationFee    Decimal                         @default(0.00) @map("consultation_fee") @db.Decimal(12, 2)
+  verificationStatus DoctorProfileVerificationStatus @default(PENDING) @map("verification_status")
+  createdAt          DateTime                        @default(now()) @map("created_at")
+  doctorAppointments DoctorAppointment[]
+  doctorAvailability DoctorAvailability[]
+  user               User                            @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_doctor_profiles_user")
+
+  @@map("doctor_profiles")
+}
+
+model EmployerProfile {
+  id                 BigInt                            @id @default(autoincrement()) @db.UnsignedBigInt
+  userId             BigInt                            @unique(map: "user_id") @map("user_id") @db.UnsignedBigInt
+  companyName        String                            @map("company_name") @db.VarChar(180)
+  companyDescription String?                           @map("company_description") @db.Text
+  websiteUrl         String?                           @map("website_url") @db.VarChar(500)
+  verificationStatus EmployerProfileVerificationStatus @default(PENDING) @map("verification_status")
+  createdAt          DateTime                          @default(now()) @map("created_at")
+  user               User                              @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_employer_profiles_user")
+  jobs               Job[]
+
+  @@map("employer_profiles")
+}
+
+model FoodCategory {
+  id           BigInt     @id @default(autoincrement()) @db.UnsignedBigInt
+  restaurantId BigInt     @map("restaurant_id") @db.UnsignedBigInt
+  name         String     @db.VarChar(120)
+  sortOrder    Int        @default(0) @map("sort_order")
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_food_categories_restaurant")
+  foodItems    FoodItem[]
+
+  @@index([restaurantId], map: "idx_food_categories_restaurant")
+  @@map("food_categories")
+}
+
+/// @check chk_food_item_price: `price` >= 0
+model FoodItem {
+  id             BigInt          @id @default(autoincrement()) @db.UnsignedBigInt
+  restaurantId   BigInt          @map("restaurant_id") @db.UnsignedBigInt
+  categoryId     BigInt?         @map("category_id") @db.UnsignedBigInt
+  name           String          @db.VarChar(180)
+  description    String?         @db.Text
+  price          Decimal         @db.Decimal(12, 2)
+  isVegetarian   Boolean         @default(false) @map("is_vegetarian")
+  isAvailable    Boolean         @default(true) @map("is_available")
+  imageUrl       String?         @map("image_url") @db.VarChar(500)
+  category       FoodCategory?   @relation(fields: [categoryId], references: [id], onUpdate: Restrict, map: "fk_food_items_category")
+  restaurant     Restaurant      @relation(fields: [restaurantId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_food_items_restaurant")
+  foodOrderItems FoodOrderItem[]
+
+  @@index([categoryId], map: "fk_food_items_category")
+  @@index([restaurantId, isAvailable], map: "idx_food_items_restaurant")
+  @@map("food_items")
+}
+
+/// @check chk_food_order_item_values: `quantity` > 0 and `unit_price` >= 0 and `line_total` >= 0
+model FoodOrderItem {
+  id               BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  orderId          BigInt    @map("order_id") @db.UnsignedBigInt
+  foodItemId       BigInt?   @map("food_item_id") @db.UnsignedBigInt
+  itemNameSnapshot String    @map("item_name_snapshot") @db.VarChar(180)
+  quantity         Int       @db.UnsignedInt
+  unitPrice        Decimal   @map("unit_price") @db.Decimal(12, 2)
+  lineTotal        Decimal   @map("line_total") @db.Decimal(12, 2)
+  foodItem         FoodItem? @relation(fields: [foodItemId], references: [id], onUpdate: Restrict, map: "fk_food_order_items_food")
+  order            FoodOrder @relation(fields: [orderId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_food_order_items_order")
+
+  @@index([foodItemId], map: "fk_food_order_items_food")
+  @@index([orderId], map: "fk_food_order_items_order")
+  @@map("food_order_items")
+}
+
+/// @check chk_food_order_amounts: `subtotal` >= 0 and `delivery_fee` >= 0 and `tax_amount` >= 0 and `total_amount` >= 0
+model FoodOrder {
+  id                      BigInt                 @id @default(autoincrement()) @db.UnsignedBigInt
+  orderCode               String                 @unique(map: "order_code") @map("order_code") @db.VarChar(32)
+  customerId              BigInt                 @map("customer_id") @db.UnsignedBigInt
+  restaurantId            BigInt                 @map("restaurant_id") @db.UnsignedBigInt
+  /// @json
+  deliveryAddressSnapshot String                 @map("delivery_address_snapshot") @db.LongText
+  subtotal                Decimal                @db.Decimal(12, 2)
+  deliveryFee             Decimal                @default(0.00) @map("delivery_fee") @db.Decimal(12, 2)
+  taxAmount               Decimal                @default(0.00) @map("tax_amount") @db.Decimal(12, 2)
+  totalAmount             Decimal                @map("total_amount") @db.Decimal(12, 2)
+  paymentStatus           FoodOrderPaymentStatus @default(PENDING) @map("payment_status")
+  status                  FoodOrderStatus        @default(PLACED)
+  createdAt               DateTime               @default(now()) @map("created_at")
+  deliveryTasks           DeliveryTask[]
+  foodOrderItems          FoodOrderItem[]
+  customer                User                   @relation(fields: [customerId], references: [id], onUpdate: Restrict, map: "fk_food_orders_customer")
+  restaurant              Restaurant             @relation(fields: [restaurantId], references: [id], onUpdate: Restrict, map: "fk_food_orders_restaurant")
+
+  @@index([customerId, createdAt], map: "idx_food_orders_customer")
+  @@index([restaurantId, status, createdAt], map: "idx_food_orders_restaurant")
+  @@map("food_orders")
+}
+
+model JobApplication {
+  id          BigInt               @id @default(autoincrement()) @db.UnsignedBigInt
+  jobId       BigInt               @map("job_id") @db.UnsignedBigInt
+  applicantId BigInt               @map("applicant_id") @db.UnsignedBigInt
+  resumeUrl   String?              @map("resume_url") @db.VarChar(500)
+  coverLetter String?              @map("cover_letter") @db.Text
+  status      JobApplicationStatus @default(APPLIED)
+  appliedAt   DateTime             @default(now()) @map("applied_at")
+  applicant   User                 @relation(fields: [applicantId], references: [id], onUpdate: Restrict, map: "fk_job_applications_applicant")
+  job         Job                  @relation(fields: [jobId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_job_applications_job")
+
+  @@unique([jobId, applicantId], map: "uq_job_applicant")
+  @@index([applicantId, appliedAt], map: "idx_job_applications_applicant")
+  @@map("job_applications")
+}
+
+/// @check chk_job_salary: (`salary_min` is null or `salary_min` >= 0) and (`salary_max` is null or `salary_max` >= 0) and (`salary_min` is null or `salary_max` is null or `salary_max` >= `salary_min`)
+model Job {
+  id                  BigInt           @id @default(autoincrement()) @db.UnsignedBigInt
+  employerId          BigInt           @map("employer_id") @db.UnsignedBigInt
+  categoryId          BigInt?          @map("category_id") @db.UnsignedBigInt
+  title               String           @db.VarChar(180)
+  description         String           @db.Text
+  jobType             JobJobType       @map("job_type")
+  workplaceType       JobWorkplaceType @default(ONSITE) @map("workplace_type")
+  salaryMin           Decimal?         @map("salary_min") @db.Decimal(12, 2)
+  salaryMax           Decimal?         @map("salary_max") @db.Decimal(12, 2)
+  currency            String           @default("INR") @db.Char(3)
+  city                String?          @db.VarChar(100)
+  state               String?          @db.VarChar(100)
+  latitude            Decimal?         @db.Decimal(10, 7)
+  longitude           Decimal?         @db.Decimal(10, 7)
+  applicationDeadline DateTime?        @map("application_deadline") @db.Date
+  status              JobStatus        @default(PENDING_APPROVAL)
+  createdAt           DateTime         @default(now()) @map("created_at")
+  /// @onUpdate CURRENT_TIMESTAMP
+  updatedAt           DateTime         @default(now()) @map("updated_at")
+  jobApplications     JobApplication[]
+  category            Category?        @relation(fields: [categoryId], references: [id], onUpdate: Restrict, map: "fk_jobs_category")
+  employer            EmployerProfile  @relation(fields: [employerId], references: [id], onUpdate: Restrict, map: "fk_jobs_employer")
+  savedJobs           SavedJob[]
+
+  @@index([categoryId], map: "fk_jobs_category")
+  @@index([employerId], map: "fk_jobs_employer")
+  @@index([status, categoryId, city, createdAt], map: "idx_jobs_discovery")
+  @@index([latitude, longitude], map: "idx_jobs_geo")
+  @@map("jobs")
+}
+
+model LedgerAccount {
+  id            BigInt                   @id @default(autoincrement()) @db.UnsignedBigInt
+  accountCode   String                   @unique(map: "account_code") @map("account_code") @db.VarChar(40)
+  accountName   String                   @map("account_name") @db.VarChar(120)
+  accountType   LedgerAccountAccountType @map("account_type")
+  currency      String                   @default("INR") @db.Char(3)
+  isActive      Boolean                  @default(true) @map("is_active")
+  ledgerEntries LedgerEntry[]
+
+  @@map("ledger_accounts")
+}
+
+/// @check chk_ledger_entry_one_side: `debit` > 0 and `credit` = 0 or `credit` > 0 and `debit` = 0
+model LedgerEntry {
+  id                  BigInt            @id @default(autoincrement()) @db.UnsignedBigInt
+  ledgerTransactionId BigInt            @map("ledger_transaction_id") @db.UnsignedBigInt
+  accountId           BigInt            @map("account_id") @db.UnsignedBigInt
+  debit               Decimal           @default(0.00) @db.Decimal(14, 2)
+  credit              Decimal           @default(0.00) @db.Decimal(14, 2)
+  createdAt           DateTime          @default(now()) @map("created_at")
+  account             LedgerAccount     @relation(fields: [accountId], references: [id], onUpdate: Restrict, map: "fk_ledger_entries_account")
+  ledgerTransaction   LedgerTransaction @relation(fields: [ledgerTransactionId], references: [id], onUpdate: Restrict, map: "fk_ledger_entries_transaction")
+
+  @@index([ledgerTransactionId], map: "fk_ledger_entries_transaction")
+  @@index([accountId, createdAt], map: "idx_ledger_entries_account")
+  @@map("ledger_entries")
+}
+
+model LedgerTransaction {
+  id              BigInt        @id @default(autoincrement()) @db.UnsignedBigInt
+  transactionCode String        @unique(map: "transaction_code") @map("transaction_code") @db.VarChar(50)
+  sourceType      String        @map("source_type") @db.VarChar(60)
+  sourceId        BigInt        @map("source_id") @db.UnsignedBigInt
+  description     String?       @db.VarChar(255)
+  postedAt        DateTime      @default(now()) @map("posted_at")
+  ledgerEntries   LedgerEntry[]
+
+  @@unique([sourceType, sourceId], map: "uq_ledger_source")
+  @@map("ledger_transactions")
+}
+
+model MessageAttachment {
+  id            BigInt  @id @default(autoincrement()) @db.UnsignedBigInt
+  messageId     BigInt  @map("message_id") @db.UnsignedBigInt
+  fileUrl       String  @map("file_url") @db.VarChar(500)
+  mimeType      String? @map("mime_type") @db.VarChar(120)
+  fileSizeBytes BigInt? @map("file_size_bytes") @db.UnsignedBigInt
+  message       Message @relation(fields: [messageId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_message_attachments_message")
+
+  @@index([messageId], map: "fk_message_attachments_message")
+  @@map("message_attachments")
+}
+
+model MessageRead {
+  messageId BigInt   @map("message_id") @db.UnsignedBigInt
+  userId    BigInt   @map("user_id") @db.UnsignedBigInt
+  readAt    DateTime @default(now()) @map("read_at")
+  message   Message  @relation(fields: [messageId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_message_reads_message")
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_message_reads_user")
+
+  @@id([messageId, userId])
+  @@index([userId], map: "fk_message_reads_user")
+  @@map("message_reads")
+}
+
+model Message {
+  id                 BigInt              @id @default(autoincrement()) @db.UnsignedBigInt
+  conversationId     BigInt              @map("conversation_id") @db.UnsignedBigInt
+  senderId           BigInt              @map("sender_id") @db.UnsignedBigInt
+  messageType        MessageMessageType  @default(TEXT) @map("message_type")
+  body               String?             @db.Text
+  createdAt          DateTime            @default(now()) @map("created_at")
+  editedAt           DateTime?           @map("edited_at")
+  deletedAt          DateTime?           @map("deleted_at")
+  messageAttachments MessageAttachment[]
+  messageReads       MessageRead[]
+  conversation       Conversation        @relation(fields: [conversationId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_messages_conversation")
+  sender             User                @relation(fields: [senderId], references: [id], onUpdate: Restrict, map: "fk_messages_sender")
+
+  @@index([conversationId, createdAt], map: "idx_messages_conversation_time")
+  @@index([senderId, createdAt], map: "idx_messages_sender")
+  @@map("messages")
+}
+
+model Notification {
+  id               BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  userId           BigInt    @map("user_id") @db.UnsignedBigInt
+  notificationType String    @map("notification_type") @db.VarChar(60)
+  title            String    @db.VarChar(180)
+  body             String    @db.Text
+  /// @json
+  data             String?   @db.LongText
+  readAt           DateTime? @map("read_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_notifications_user")
+
+  @@index([userId, readAt, createdAt], map: "idx_notifications_user_read")
+  @@map("notifications")
+}
+
+/// @check chk_order_item_values: `quantity` > 0 and `unit_price` >= 0 and `line_total` >= 0
+model OrderItem {
+  id                  BigInt        @id @default(autoincrement()) @db.UnsignedBigInt
+  orderId             BigInt        @map("order_id") @db.UnsignedBigInt
+  productId           BigInt?       @map("product_id") @db.UnsignedBigInt
+  sellerId            BigInt        @map("seller_id") @db.UnsignedBigInt
+  productNameSnapshot String        @map("product_name_snapshot") @db.VarChar(180)
+  skuSnapshot         String?       @map("sku_snapshot") @db.VarChar(80)
+  quantity            Int           @db.UnsignedInt
+  unitPrice           Decimal       @map("unit_price") @db.Decimal(12, 2)
+  lineTotal           Decimal       @map("line_total") @db.Decimal(12, 2)
+  order               Order         @relation(fields: [orderId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_order_items_order")
+  product             Product?      @relation(fields: [productId], references: [id], onUpdate: Restrict, map: "fk_order_items_product")
+  seller              SellerProfile @relation(fields: [sellerId], references: [id], onUpdate: Restrict, map: "fk_order_items_seller")
+
+  @@index([orderId], map: "fk_order_items_order")
+  @@index([productId], map: "fk_order_items_product")
+  @@index([sellerId, orderId], map: "idx_order_items_seller")
+  @@map("order_items")
+}
+
+/// @check chk_order_amounts: `subtotal` >= 0 and `delivery_fee` >= 0 and `discount_amount` >= 0 and `tax_amount` >= 0 and `total_amount` >= 0
+model Order {
+  id                      BigInt             @id @default(autoincrement()) @db.UnsignedBigInt
+  orderCode               String             @unique(map: "order_code") @map("order_code") @db.VarChar(32)
+  customerId              BigInt             @map("customer_id") @db.UnsignedBigInt
+  /// @json
+  shippingAddressSnapshot String             @map("shipping_address_snapshot") @db.LongText
+  subtotal                Decimal            @db.Decimal(12, 2)
+  deliveryFee             Decimal            @default(0.00) @map("delivery_fee") @db.Decimal(12, 2)
+  discountAmount          Decimal            @default(0.00) @map("discount_amount") @db.Decimal(12, 2)
+  taxAmount               Decimal            @default(0.00) @map("tax_amount") @db.Decimal(12, 2)
+  totalAmount             Decimal            @map("total_amount") @db.Decimal(12, 2)
+  currency                String             @default("INR") @db.Char(3)
+  paymentStatus           OrderPaymentStatus @default(PENDING) @map("payment_status")
+  orderStatus             OrderOrderStatus   @default(PLACED) @map("order_status")
+  createdAt               DateTime           @default(now()) @map("created_at")
+  /// @onUpdate CURRENT_TIMESTAMP
+  updatedAt               DateTime           @default(now()) @map("updated_at")
+  deliveryTasks           DeliveryTask[]
+  orderItems              OrderItem[]
+  customer                User               @relation(fields: [customerId], references: [id], onUpdate: Restrict, map: "fk_orders_customer")
+
+  @@index([customerId, createdAt], map: "idx_orders_customer")
+  @@index([orderStatus, createdAt], map: "idx_orders_status")
+  @@map("orders")
+}
+
+model PaymentEvent {
+  id                BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  paymentId         BigInt?   @map("payment_id") @db.UnsignedBigInt
+  gateway           String    @db.VarChar(40)
+  gatewayEventId    String    @map("gateway_event_id") @db.VarChar(180)
+  eventType         String    @map("event_type") @db.VarChar(100)
+  /// @json
+  payload           String    @db.LongText
+  signatureVerified Boolean   @default(false) @map("signature_verified")
+  processedAt       DateTime? @map("processed_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  payment           Payment?  @relation(fields: [paymentId], references: [id], onUpdate: Restrict, map: "fk_payment_events_payment")
+
+  @@unique([gateway, gatewayEventId], map: "uq_gateway_event")
+  @@index([paymentId], map: "fk_payment_events_payment")
+  @@map("payment_events")
+}
+
+/// @check chk_payment_amount: `amount` > 0
+model Payment {
+  id               BigInt         @id @default(autoincrement()) @db.UnsignedBigInt
+  paymentCode      String         @unique(map: "payment_code") @map("payment_code") @db.VarChar(40)
+  userId           BigInt         @map("user_id") @db.UnsignedBigInt
+  purpose          PaymentPurpose
+  referenceId      BigInt         @map("reference_id") @db.UnsignedBigInt
+  gateway          String         @db.VarChar(40)
+  gatewayOrderId   String?        @map("gateway_order_id") @db.VarChar(150)
+  gatewayPaymentId String?        @map("gateway_payment_id") @db.VarChar(150)
+  amount           Decimal        @db.Decimal(12, 2)
+  currency         String         @default("INR") @db.Char(3)
+  status           PaymentStatus  @default(CREATED)
+  idempotencyKey   String         @unique(map: "idempotency_key") @map("idempotency_key") @db.VarChar(100)
+  paidAt           DateTime?      @map("paid_at")
+  createdAt        DateTime       @default(now()) @map("created_at")
+  commission       Commission?
+  paymentEvents    PaymentEvent[]
+  user             User           @relation(fields: [userId], references: [id], onUpdate: Restrict, map: "fk_payments_user")
+  refunds          Refund[]
+
+  @@unique([gateway, gatewayPaymentId], map: "uq_gateway_payment")
+  @@index([purpose, referenceId], map: "idx_payments_reference")
+  @@index([userId, createdAt], map: "idx_payments_user")
+  @@map("payments")
+}
+
+model ProductImage {
+  id        BigInt  @id @default(autoincrement()) @db.UnsignedBigInt
+  productId BigInt  @map("product_id") @db.UnsignedBigInt
+  imageUrl  String  @map("image_url") @db.VarChar(500)
+  sortOrder Int     @default(0) @map("sort_order")
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_product_images_product")
+
+  @@index([productId], map: "idx_product_images_product")
+  @@map("product_images")
+}
+
+/// @check chk_inventory_reserved: `reserved_quantity` <= `quantity`
+model ProductInventory {
+  id               BigInt   @id @default(autoincrement()) @db.UnsignedBigInt
+  productId        BigInt   @unique(map: "product_id") @map("product_id") @db.UnsignedBigInt
+  quantity         Int      @default(0) @db.UnsignedInt
+  reservedQuantity Int      @default(0) @map("reserved_quantity") @db.UnsignedInt
+  /// @onUpdate CURRENT_TIMESTAMP
+  updatedAt        DateTime @default(now()) @map("updated_at")
+  product          Product  @relation(fields: [productId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_product_inventory_product")
+
+  @@map("product_inventory")
+}
+
+/// @check chk_product_price: `price` >= 0 and (`compare_at_price` is null or `compare_at_price` >= `price`)
+model Product {
+  id               BigInt            @id @default(autoincrement()) @db.UnsignedBigInt
+  sellerId         BigInt            @map("seller_id") @db.UnsignedBigInt
+  categoryId       BigInt            @map("category_id") @db.UnsignedBigInt
+  name             String            @db.VarChar(180)
+  slug             String            @db.VarChar(200)
+  description      String?           @db.Text
+  sku              String?           @db.VarChar(80)
+  price            Decimal           @db.Decimal(12, 2)
+  compareAtPrice   Decimal?          @map("compare_at_price") @db.Decimal(12, 2)
+  currency         String            @default("INR") @db.Char(3)
+  status           ProductStatus     @default(PENDING_APPROVAL)
+  createdAt        DateTime          @default(now()) @map("created_at")
+  /// @onUpdate CURRENT_TIMESTAMP
+  updatedAt        DateTime          @default(now()) @map("updated_at")
+  cartItems        CartItem[]
+  orderItems       OrderItem[]
+  productImages    ProductImage[]
+  productInventory ProductInventory?
+  category         Category          @relation(fields: [categoryId], references: [id], onUpdate: Restrict, map: "fk_products_category")
+  seller           SellerProfile     @relation(fields: [sellerId], references: [id], onUpdate: Restrict, map: "fk_products_seller")
+  reviews          Review[]
+
+  @@unique([sellerId, sku], map: "uq_products_seller_sku")
+  @@index([categoryId], map: "fk_products_category")
+  @@index([status, categoryId, price], map: "idx_products_catalog")
+  @@map("products")
+}
+
+model ProviderDocument {
+  id           BigInt                 @id @default(autoincrement()) @db.UnsignedBigInt
+  providerId   BigInt                 @map("provider_id") @db.UnsignedBigInt
+  documentType String                 @map("document_type") @db.VarChar(60)
+  documentUrl  String                 @map("document_url") @db.VarChar(500)
+  status       ProviderDocumentStatus @default(PENDING)
+  reviewedBy   BigInt?                @map("reviewed_by") @db.UnsignedBigInt
+  reviewedAt   DateTime?              @map("reviewed_at")
+  createdAt    DateTime               @default(now()) @map("created_at")
+  provider     ProviderProfile        @relation(fields: [providerId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_provider_documents_provider")
+  reviewer     User?                  @relation(fields: [reviewedBy], references: [id], onUpdate: Restrict, map: "fk_provider_documents_reviewer")
+
+  @@index([reviewedBy], map: "fk_provider_documents_reviewer")
+  @@index([providerId, status], map: "idx_provider_documents_provider")
+  @@map("provider_documents")
+}
+
+/// @check chk_provider_earning_amounts: `gross_amount` >= 0 and `commission_amount` >= 0 and `net_amount` >= 0
+model ProviderEarning {
+  id               BigInt                @id @default(autoincrement()) @db.UnsignedBigInt
+  userId           BigInt                @map("user_id") @db.UnsignedBigInt
+  sourceType       String                @map("source_type") @db.VarChar(60)
+  sourceId         BigInt                @map("source_id") @db.UnsignedBigInt
+  grossAmount      Decimal               @map("gross_amount") @db.Decimal(12, 2)
+  commissionAmount Decimal               @map("commission_amount") @db.Decimal(12, 2)
+  netAmount        Decimal               @map("net_amount") @db.Decimal(12, 2)
+  status           ProviderEarningStatus @default(PENDING)
+  createdAt        DateTime              @default(now()) @map("created_at")
+  user             User                  @relation(fields: [userId], references: [id], onUpdate: Restrict, map: "fk_provider_earnings_user")
+  settlementItems  SettlementItem[]
+
+  @@unique([sourceType, sourceId], map: "uq_provider_earning_source")
+  @@index([userId, status], map: "idx_provider_earnings_user_status")
+  @@map("provider_earnings")
+}
+
+model ProviderProfile {
+  id                 BigInt                            @id @default(autoincrement()) @db.UnsignedBigInt
+  userId             BigInt                            @unique(map: "user_id") @map("user_id") @db.UnsignedBigInt
+  headline           String?                           @db.VarChar(180)
+  bio                String?                           @db.Text
+  experienceYears    Int                               @default(0) @map("experience_years") @db.UnsignedSmallInt
+  verificationStatus ProviderProfileVerificationStatus @default(PENDING) @map("verification_status")
+  averageRating      Decimal                           @default(0.00) @map("average_rating") @db.Decimal(3, 2)
+  ratingCount        Int                               @default(0) @map("rating_count") @db.UnsignedInt
+  createdAt          DateTime                          @default(now()) @map("created_at")
+  /// @onUpdate CURRENT_TIMESTAMP
+  updatedAt          DateTime                          @default(now()) @map("updated_at")
+  providerDocuments  ProviderDocument[]
+  user               User                              @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_provider_profiles_user")
+  serviceAreas       ServiceArea[]
+  serviceBookings    ServiceBooking[]
+  serviceListings    ServiceListing[]
+  serviceQuotes      ServiceQuote[]
+
+  @@map("provider_profiles")
+}
+
+/// @check chk_refund_amount: `amount` > 0
+model Refund {
+  id              BigInt       @id @default(autoincrement()) @db.UnsignedBigInt
+  paymentId       BigInt       @map("payment_id") @db.UnsignedBigInt
+  amount          Decimal      @db.Decimal(12, 2)
+  reason          String?      @db.VarChar(255)
+  gatewayRefundId String?      @map("gateway_refund_id") @db.VarChar(150)
+  status          RefundStatus @default(REQUESTED)
+  createdAt       DateTime     @default(now()) @map("created_at")
+  payment         Payment      @relation(fields: [paymentId], references: [id], onUpdate: Restrict, map: "fk_refunds_payment")
+
+  @@index([paymentId, status], map: "idx_refunds_payment")
+  @@map("refunds")
+}
+
+/// @check chk_restaurant_weekday: `weekday` between 0 and 6
+model RestaurantHour {
+  id           BigInt     @id @default(autoincrement()) @db.UnsignedBigInt
+  restaurantId BigInt     @map("restaurant_id") @db.UnsignedBigInt
+  weekday      Int        @db.UnsignedTinyInt
+  opensAt      DateTime   @map("opens_at") @db.Time(0)
+  closesAt     DateTime   @map("closes_at") @db.Time(0)
+  isClosed     Boolean    @default(false) @map("is_closed")
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_restaurant_hours_restaurant")
+
+  @@index([restaurantId, weekday], map: "idx_restaurant_hours")
+  @@map("restaurant_hours")
+}
+
+model Restaurant {
+  id              BigInt                   @id @default(autoincrement()) @db.UnsignedBigInt
+  ownerId         BigInt                   @map("owner_id") @db.UnsignedBigInt
+  name            String                   @db.VarChar(180)
+  description     String?                  @db.Text
+  phone           String?                  @db.VarChar(20)
+  address         String                   @db.Text
+  city            String                   @db.VarChar(100)
+  latitude        Decimal?                 @db.Decimal(10, 7)
+  longitude       Decimal?                 @db.Decimal(10, 7)
+  approvalStatus  RestaurantApprovalStatus @default(PENDING) @map("approval_status")
+  isOpen          Boolean                  @default(false) @map("is_open")
+  createdAt       DateTime                 @default(now()) @map("created_at")
+  foodCategories  FoodCategory[]
+  foodItems       FoodItem[]
+  foodOrders      FoodOrder[]
+  restaurantHours RestaurantHour[]
+  owner           User                     @relation(fields: [ownerId], references: [id], onUpdate: Restrict, map: "fk_restaurants_owner")
+  reviews         Review[]
+
+  @@index([ownerId], map: "fk_restaurants_owner")
+  @@index([approvalStatus, isOpen, city, latitude, longitude], map: "idx_restaurants_discovery")
+  @@map("restaurants")
+}
+
+/// @check chk_review_rating: `rating` between 1 and 5
+/// @check chk_review_target: (`target_user_id` is not null) + (`service_id` is not null) + (`product_id` is not null) + (`restaurant_id` is not null) = 1
+model Review {
+  id             BigInt          @id @default(autoincrement()) @db.UnsignedBigInt
+  reviewerUserId BigInt          @map("reviewer_user_id") @db.UnsignedBigInt
+  targetUserId   BigInt?         @map("target_user_id") @db.UnsignedBigInt
+  serviceId      BigInt?         @map("service_id") @db.UnsignedBigInt
+  productId      BigInt?         @map("product_id") @db.UnsignedBigInt
+  restaurantId   BigInt?         @map("restaurant_id") @db.UnsignedBigInt
+  rating         Int             @db.UnsignedTinyInt
+  comment        String?         @db.Text
+  createdAt      DateTime        @default(now()) @map("created_at")
+  product        Product?        @relation(fields: [productId], references: [id], onUpdate: Restrict, map: "fk_reviews_product")
+  restaurant     Restaurant?     @relation(fields: [restaurantId], references: [id], onUpdate: Restrict, map: "fk_reviews_restaurant")
+  reviewerUser   User            @relation("ReviewReviewerUser", fields: [reviewerUserId], references: [id], onUpdate: Restrict, map: "fk_reviews_reviewer")
+  service        ServiceListing? @relation(fields: [serviceId], references: [id], onUpdate: Restrict, map: "fk_reviews_service")
+  targetUser     User?           @relation("ReviewTargetUser", fields: [targetUserId], references: [id], onUpdate: Restrict, map: "fk_reviews_target_user")
+
+  @@index([productId], map: "fk_reviews_product")
+  @@index([restaurantId], map: "fk_reviews_restaurant")
+  @@index([reviewerUserId], map: "fk_reviews_reviewer")
+  @@index([serviceId, createdAt], map: "idx_reviews_service")
+  @@index([targetUserId, createdAt], map: "idx_reviews_target_user")
+  @@map("reviews")
+}
+
+model RideTracking {
+  id             BigInt   @id @default(autoincrement()) @db.UnsignedBigInt
+  rideId         BigInt   @map("ride_id") @db.UnsignedBigInt
+  latitude       Decimal  @db.Decimal(10, 7)
+  longitude      Decimal  @db.Decimal(10, 7)
+  speedKmh       Decimal? @map("speed_kmh") @db.Decimal(7, 2)
+  headingDegrees Decimal? @map("heading_degrees") @db.Decimal(6, 2)
+  recordedAt     DateTime @default(now()) @map("recorded_at")
+  ride           Ride     @relation(fields: [rideId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_ride_tracking_ride")
+
+  @@index([rideId, recordedAt], map: "idx_ride_tracking_ride_time")
+  @@map("ride_tracking")
+}
+
+model RiderAvailability {
+  riderId        BigInt       @id @map("rider_id") @db.UnsignedBigInt
+  isAvailable    Boolean      @default(false) @map("is_available")
+  lastLatitude   Decimal?     @map("last_latitude") @db.Decimal(10, 7)
+  lastLongitude  Decimal?     @map("last_longitude") @db.Decimal(10, 7)
+  lastLocationAt DateTime?    @map("last_location_at")
+  /// @onUpdate CURRENT_TIMESTAMP
+  updatedAt      DateTime     @default(now()) @map("updated_at")
+  rider          RiderProfile @relation(fields: [riderId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_rider_availability_rider")
+
+  @@index([isAvailable, lastLatitude, lastLongitude], map: "idx_rider_availability_geo")
+  @@map("rider_availability")
+}
+
+model RiderDocument {
+  id           BigInt              @id @default(autoincrement()) @db.UnsignedBigInt
+  riderId      BigInt              @map("rider_id") @db.UnsignedBigInt
+  documentType String              @map("document_type") @db.VarChar(60)
+  documentUrl  String              @map("document_url") @db.VarChar(500)
+  status       RiderDocumentStatus @default(PENDING)
+  rider        RiderProfile        @relation(fields: [riderId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_rider_documents_rider")
+
+  @@index([riderId, status], map: "idx_rider_documents")
+  @@map("rider_documents")
+}
+
+model RiderProfile {
+  id                 BigInt                         @id @default(autoincrement()) @db.UnsignedBigInt
+  userId             BigInt                         @unique(map: "user_id") @map("user_id") @db.UnsignedBigInt
+  vehicleType        RiderProfileVehicleType        @map("vehicle_type")
+  vehicleNumber      String?                        @map("vehicle_number") @db.VarChar(40)
+  verificationStatus RiderProfileVerificationStatus @default(PENDING) @map("verification_status")
+  createdAt          DateTime                       @default(now()) @map("created_at")
+  deliveryTasks      DeliveryTask[]
+  riderAvailability  RiderAvailability?
+  riderDocuments     RiderDocument[]
+  user               User                           @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_rider_profiles_user")
+  rides              Ride[]
+
+  @@map("rider_profiles")
+}
+
+/// @check chk_ride_fares: (`estimated_fare` is null or `estimated_fare` >= 0) and (`final_fare` is null or `final_fare` >= 0)
+model Ride {
+  id                   BigInt         @id @default(autoincrement()) @db.UnsignedBigInt
+  rideCode             String         @unique(map: "ride_code") @map("ride_code") @db.VarChar(32)
+  customerId           BigInt         @map("customer_id") @db.UnsignedBigInt
+  riderId              BigInt?        @map("rider_id") @db.UnsignedBigInt
+  /// @json
+  pickupAddress        String         @map("pickup_address") @db.LongText
+  /// @json
+  destinationAddress   String         @map("destination_address") @db.LongText
+  pickupLatitude       Decimal        @map("pickup_latitude") @db.Decimal(10, 7)
+  pickupLongitude      Decimal        @map("pickup_longitude") @db.Decimal(10, 7)
+  destinationLatitude  Decimal        @map("destination_latitude") @db.Decimal(10, 7)
+  destinationLongitude Decimal        @map("destination_longitude") @db.Decimal(10, 7)
+  estimatedFare        Decimal?       @map("estimated_fare") @db.Decimal(12, 2)
+  finalFare            Decimal?       @map("final_fare") @db.Decimal(12, 2)
+  status               RideStatus     @default(REQUESTED)
+  requestedAt          DateTime       @default(now()) @map("requested_at")
+  startedAt            DateTime?      @map("started_at")
+  completedAt          DateTime?      @map("completed_at")
+  rideTracking         RideTracking[]
+  customer             User           @relation(fields: [customerId], references: [id], onUpdate: Restrict, map: "fk_rides_customer")
+  rider                RiderProfile?  @relation(fields: [riderId], references: [id], onUpdate: Restrict, map: "fk_rides_rider")
+
+  @@index([customerId, requestedAt], map: "idx_rides_customer")
+  @@index([riderId, status, requestedAt], map: "idx_rides_rider")
+  @@map("rides")
+}
+
+/// @check chk_roles_customer_protected: `role_key` <> 'CUSTOMER' or `is_active` = 1 and `is_system` = 1
+model Role {
+  id               BigInt            @id @default(autoincrement()) @db.UnsignedBigInt
+  roleKey          String            @unique(map: "role_key") @map("role_key") @db.VarChar(40)
+  displayName      String            @map("display_name") @db.VarChar(80)
+  description      String?           @db.VarChar(255)
+  isActive         Boolean           @default(true) @map("is_active")
+  isSystem         Boolean           @default(false) @map("is_system")
+  selfRequestable  Boolean           @default(false) @map("self_requestable")
+  approvalRequired Boolean           @default(true) @map("approval_required")
+  /// @json
+  profileSchema    String?           @map("profile_schema") @db.LongText
+  sortOrder        Int               @default(0) @map("sort_order")
+  createdAt        DateTime          @default(now()) @map("created_at")
+  /// @onUpdate CURRENT_TIMESTAMP
+  updatedAt        DateTime          @default(now()) @map("updated_at")
+  userRoleProfiles UserRoleProfile[]
+  userRoles        UserRole[]
+
+  @@map("roles")
+}
+
+model SavedJob {
+  userId  BigInt   @map("user_id") @db.UnsignedBigInt
+  jobId   BigInt   @map("job_id") @db.UnsignedBigInt
+  savedAt DateTime @default(now()) @map("saved_at")
+  job     Job      @relation(fields: [jobId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_saved_jobs_job")
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_saved_jobs_user")
+
+  @@id([userId, jobId])
+  @@index([jobId], map: "fk_saved_jobs_job")
+  @@map("saved_jobs")
+}
+
+model SchemaMigration {
+  name      String   @id @db.VarChar(190)
+  checksum  String   @db.Char(64)
+  appliedAt DateTime @default(now()) @map("applied_at")
+
+  @@map("schema_migrations")
+}
+
+model SellerProfile {
+  id                 BigInt                          @id @default(autoincrement()) @db.UnsignedBigInt
+  userId             BigInt                          @unique(map: "user_id") @map("user_id") @db.UnsignedBigInt
+  businessName       String                          @map("business_name") @db.VarChar(180)
+  businessAddress    String?                         @map("business_address") @db.Text
+  verificationStatus SellerProfileVerificationStatus @default(PENDING) @map("verification_status")
+  createdAt          DateTime                        @default(now()) @map("created_at")
+  orderItems         OrderItem[]
+  products           Product[]
+  user               User                            @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_seller_profiles_user")
+
+  @@map("seller_profiles")
+}
+
+/// @check chk_service_area_radius: `radius_km` > 0
+model ServiceArea {
+  id         BigInt          @id @default(autoincrement()) @db.UnsignedBigInt
+  providerId BigInt          @map("provider_id") @db.UnsignedBigInt
+  label      String?         @db.VarChar(120)
+  city       String?         @db.VarChar(100)
+  postalCode String?         @map("postal_code") @db.VarChar(12)
+  latitude   Decimal         @db.Decimal(10, 7)
+  longitude  Decimal         @db.Decimal(10, 7)
+  radiusKm   Decimal         @map("radius_km") @db.Decimal(7, 2)
+  provider   ProviderProfile @relation(fields: [providerId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_service_areas_provider")
+
+  @@index([providerId], map: "fk_service_areas_provider")
+  @@index([latitude, longitude], map: "idx_service_areas_geo")
+  @@map("service_areas")
+}
+
+/// @check chk_service_booking_amount: (`quoted_amount` is null or `quoted_amount` >= 0) and (`final_amount` is null or `final_amount` >= 0)
+model ServiceBooking {
+  id              BigInt                     @id @default(autoincrement()) @db.UnsignedBigInt
+  bookingCode     String                     @unique(map: "booking_code") @map("booking_code") @db.VarChar(32)
+  serviceId       BigInt                     @map("service_id") @db.UnsignedBigInt
+  customerId      BigInt                     @map("customer_id") @db.UnsignedBigInt
+  providerId      BigInt                     @map("provider_id") @db.UnsignedBigInt
+  scheduledAt     DateTime                   @map("scheduled_at")
+  addressId       BigInt?                    @map("address_id") @db.UnsignedBigInt
+  /// @json
+  addressSnapshot String                     @map("address_snapshot") @db.LongText
+  pricingModel    ServiceBookingPricingModel @map("pricing_model")
+  quotedAmount    Decimal?                   @map("quoted_amount") @db.Decimal(12, 2)
+  finalAmount     Decimal?                   @map("final_amount") @db.Decimal(12, 2)
+  status          ServiceBookingStatus       @default(REQUESTED)
+  customerNote    String?                    @map("customer_note") @db.Text
+  createdAt       DateTime                   @default(now()) @map("created_at")
+  /// @onUpdate CURRENT_TIMESTAMP
+  updatedAt       DateTime                   @default(now()) @map("updated_at")
+  address         UserAddress?               @relation(fields: [addressId], references: [id], onUpdate: Restrict, map: "fk_service_bookings_address")
+  customer        User                       @relation(fields: [customerId], references: [id], onUpdate: Restrict, map: "fk_service_bookings_customer")
+  provider        ProviderProfile            @relation(fields: [providerId], references: [id], onUpdate: Restrict, map: "fk_service_bookings_provider")
+  service         ServiceListing             @relation(fields: [serviceId], references: [id], onUpdate: Restrict, map: "fk_service_bookings_service")
+  serviceQuotes   ServiceQuote[]
+  serviceTimeLogs ServiceTimeLog[]
+
+  @@index([addressId], map: "fk_service_bookings_address")
+  @@index([serviceId], map: "fk_service_bookings_service")
+  @@index([customerId, createdAt], map: "idx_service_bookings_customer")
+  @@index([providerId, status, scheduledAt], map: "idx_service_bookings_provider")
+  @@map("service_bookings")
+}
+
+model ServiceListingImage {
+  id        BigInt         @id @default(autoincrement()) @db.UnsignedBigInt
+  serviceId BigInt         @map("service_id") @db.UnsignedBigInt
+  imageUrl  String         @map("image_url") @db.VarChar(500)
+  sortOrder Int            @default(0) @map("sort_order")
+  service   ServiceListing @relation(fields: [serviceId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_service_images_service")
+
+  @@index([serviceId], map: "idx_service_images_service")
+  @@map("service_listing_images")
+}
+
+/// @check chk_service_price: `base_price` is null or `base_price` >= 0
+/// @check chk_service_radius: `service_radius_km` > 0
+model ServiceListing {
+  id                   BigInt                     @id @default(autoincrement()) @db.UnsignedBigInt
+  providerId           BigInt                     @map("provider_id") @db.UnsignedBigInt
+  categoryId           BigInt                     @map("category_id") @db.UnsignedBigInt
+  serviceType          ServiceListingServiceType  @map("service_type")
+  title                String                     @db.VarChar(180)
+  slug                 String                     @db.VarChar(200)
+  description          String                     @db.Text
+  pricingModel         ServiceListingPricingModel @default(QUOTE) @map("pricing_model")
+  basePrice            Decimal?                   @map("base_price") @db.Decimal(12, 2)
+  currency             String                     @default("INR") @db.Char(3)
+  status               ServiceListingStatus       @default(PENDING_APPROVAL)
+  approvalNote         String?                    @map("approval_note") @db.VarChar(500)
+  approvedBy           BigInt?                    @map("approved_by") @db.UnsignedBigInt
+  approvedAt           DateTime?                  @map("approved_at")
+  latitude             Decimal?                   @db.Decimal(10, 7)
+  longitude            Decimal?                   @db.Decimal(10, 7)
+  serviceRadiusKm      Decimal                    @default(10.00) @map("service_radius_km") @db.Decimal(7, 2)
+  createdAt            DateTime                   @default(now()) @map("created_at")
+  /// @onUpdate CURRENT_TIMESTAMP
+  updatedAt            DateTime                   @default(now()) @map("updated_at")
+  reviews              Review[]
+  serviceBookings      ServiceBooking[]
+  serviceListingImages ServiceListingImage[]
+  approver             User?                      @relation(fields: [approvedBy], references: [id], onUpdate: Restrict, map: "fk_services_approver")
+  category             Category                   @relation(fields: [categoryId], references: [id], onUpdate: Restrict, map: "fk_services_category")
+  provider             ProviderProfile            @relation(fields: [providerId], references: [id], onUpdate: Restrict, map: "fk_services_provider")
+
+  @@index([approvedBy], map: "fk_services_approver")
+  @@index([categoryId], map: "fk_services_category")
+  @@index([status, serviceType, categoryId, latitude, longitude], map: "idx_services_discovery")
+  @@index([providerId, status], map: "idx_services_provider")
+  @@map("service_listings")
+}
+
+/// @check chk_service_quote_amount: `amount` >= 0
+model ServiceQuote {
+  id         BigInt             @id @default(autoincrement()) @db.UnsignedBigInt
+  bookingId  BigInt             @map("booking_id") @db.UnsignedBigInt
+  providerId BigInt             @map("provider_id") @db.UnsignedBigInt
+  amount     Decimal            @db.Decimal(12, 2)
+  details    String?            @db.Text
+  status     ServiceQuoteStatus @default(PENDING)
+  expiresAt  DateTime?          @map("expires_at")
+  createdAt  DateTime           @default(now()) @map("created_at")
+  booking    ServiceBooking     @relation(fields: [bookingId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_service_quotes_booking")
+  provider   ProviderProfile    @relation(fields: [providerId], references: [id], onUpdate: Restrict, map: "fk_service_quotes_provider")
+
+  @@index([providerId], map: "fk_service_quotes_provider")
+  @@index([bookingId, status], map: "idx_service_quotes_booking")
+  @@map("service_quotes")
+}
+
+/// @check chk_service_time_order: `ended_at` is null or `ended_at` >= `started_at`
+/// @check chk_service_time_rate: `hourly_rate` >= 0
+model ServiceTimeLog {
+  id                   BigInt         @id @default(autoincrement()) @db.UnsignedBigInt
+  bookingId            BigInt         @map("booking_id") @db.UnsignedBigInt
+  startedAt            DateTime       @map("started_at")
+  endedAt              DateTime?      @map("ended_at")
+  totalMinutes         Int?           @map("total_minutes") @db.UnsignedInt
+  hourlyRate           Decimal        @map("hourly_rate") @db.Decimal(12, 2)
+  amount               Decimal?       @db.Decimal(12, 2)
+  approvedByCustomerAt DateTime?      @map("approved_by_customer_at")
+  createdAt            DateTime       @default(now()) @map("created_at")
+  booking              ServiceBooking @relation(fields: [bookingId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_service_time_logs_booking")
+
+  @@index([bookingId], map: "idx_service_time_logs_booking")
+  @@map("service_time_logs")
+}
+
+/// @check chk_settlement_item_amount: `amount` > 0
+model SettlementItem {
+  settlementId BigInt          @map("settlement_id") @db.UnsignedBigInt
+  earningId    BigInt          @map("earning_id") @db.UnsignedBigInt
+  amount       Decimal         @db.Decimal(12, 2)
+  earning      ProviderEarning @relation(fields: [earningId], references: [id], onUpdate: Restrict, map: "fk_settlement_items_earning")
+  settlement   Settlement      @relation(fields: [settlementId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_settlement_items_settlement")
+
+  @@id([settlementId, earningId])
+  @@index([earningId], map: "fk_settlement_items_earning")
+  @@map("settlement_items")
+}
+
+/// @check chk_settlement_amount: `amount` > 0
+model Settlement {
+  id              BigInt           @id @default(autoincrement()) @db.UnsignedBigInt
+  payeeUserId     BigInt           @map("payee_user_id") @db.UnsignedBigInt
+  settlementCode  String           @unique(map: "settlement_code") @map("settlement_code") @db.VarChar(40)
+  amount          Decimal          @db.Decimal(14, 2)
+  currency        String           @default("INR") @db.Char(3)
+  payoutReference String?          @map("payout_reference") @db.VarChar(180)
+  status          SettlementStatus @default(PENDING)
+  requestedAt     DateTime         @default(now()) @map("requested_at")
+  processedAt     DateTime?        @map("processed_at")
+  settlementItems SettlementItem[]
+  payeeUser       User             @relation(fields: [payeeUserId], references: [id], onUpdate: Restrict, map: "fk_settlements_payee")
+
+  @@index([payeeUserId, status, requestedAt], map: "idx_settlements_payee_status")
+  @@map("settlements")
+}
+
+model UserAddress {
+  id              BigInt           @id @default(autoincrement()) @db.UnsignedBigInt
+  userId          BigInt           @map("user_id") @db.UnsignedBigInt
+  label           String?          @db.VarChar(50)
+  recipientName   String?          @map("recipient_name") @db.VarChar(150)
+  phone           String?          @db.VarChar(20)
+  addressLine1    String           @map("address_line1") @db.VarChar(255)
+  addressLine2    String?          @map("address_line2") @db.VarChar(255)
+  landmark        String?          @db.VarChar(150)
+  city            String           @db.VarChar(100)
+  district        String?          @db.VarChar(100)
+  state           String           @db.VarChar(100)
+  postalCode      String?          @map("postal_code") @db.VarChar(12)
+  countryCode     String           @default("IN") @map("country_code") @db.Char(2)
+  latitude        Decimal?         @db.Decimal(10, 7)
+  longitude       Decimal?         @db.Decimal(10, 7)
+  isDefault       Boolean          @default(false) @map("is_default")
+  createdAt       DateTime         @default(now()) @map("created_at")
+  /// @onUpdate CURRENT_TIMESTAMP
+  updatedAt       DateTime         @default(now()) @map("updated_at")
+  serviceBookings ServiceBooking[]
+  user            User             @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_user_addresses_user")
+
+  @@index([latitude, longitude], map: "idx_user_addresses_geo")
+  @@index([userId], map: "idx_user_addresses_user")
+  @@map("user_addresses")
+}
+
+model UserDevice {
+  id          BigInt               @id @default(autoincrement()) @db.UnsignedBigInt
+  userId      BigInt               @map("user_id") @db.UnsignedBigInt
+  deviceToken String               @unique(map: "uq_user_device_token", length: 191) @map("device_token") @db.VarChar(512)
+  deviceType  UserDeviceDeviceType @map("device_type")
+  lastSeenAt  DateTime?            @map("last_seen_at")
+  createdAt   DateTime             @default(now()) @map("created_at")
+  user        User                 @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_user_devices_user")
+
+  @@index([userId], map: "idx_user_devices_user")
+  @@map("user_devices")
+}
+
+model UserProfile {
+  userId            BigInt             @id @map("user_id") @db.UnsignedBigInt
+  dateOfBirth       DateTime?          @map("date_of_birth") @db.Date
+  gender            UserProfileGender?
+  bio               String?            @db.Text
+  preferredLanguage String             @default("en") @map("preferred_language") @db.VarChar(10)
+  createdAt         DateTime           @default(now()) @map("created_at")
+  /// @onUpdate CURRENT_TIMESTAMP
+  updatedAt         DateTime           @default(now()) @map("updated_at")
+  user              User               @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_user_profiles_user")
+
+  @@map("user_profiles")
+}
+
+model UserRoleProfile {
+  id              BigInt                @id @default(autoincrement()) @db.UnsignedBigInt
+  userId          BigInt                @map("user_id") @db.UnsignedBigInt
+  roleId          BigInt                @map("role_id") @db.UnsignedBigInt
+  /// @json
+  profileData     String?               @map("profile_data") @db.LongText
+  status          UserRoleProfileStatus @default(PENDING)
+  rejectionReason String?               @map("rejection_reason") @db.VarChar(500)
+  reviewedBy      BigInt?               @map("reviewed_by") @db.UnsignedBigInt
+  reviewedAt      DateTime?             @map("reviewed_at")
+  createdAt       DateTime              @default(now()) @map("created_at")
+  /// @onUpdate CURRENT_TIMESTAMP
+  updatedAt       DateTime              @default(now()) @map("updated_at")
+  reviewer        User?                 @relation("UserRoleProfileReviewer", fields: [reviewedBy], references: [id], onUpdate: Restrict, map: "fk_user_role_profiles_reviewer")
+  role            Role                  @relation(fields: [roleId], references: [id], onUpdate: Restrict, map: "fk_user_role_profiles_role")
+  user            User                  @relation("UserRoleProfileUser", fields: [userId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_user_role_profiles_user")
+
+  @@unique([userId, roleId], map: "uq_user_role_profiles_user_role")
+  @@index([reviewedBy], map: "idx_user_role_profiles_reviewer")
+  @@index([roleId, status, createdAt], map: "idx_user_role_profiles_role_status")
+  @@map("user_role_profiles")
+}
+
+model UserRole {
+  userId     BigInt   @map("user_id") @db.UnsignedBigInt
+  roleId     BigInt   @map("role_id") @db.UnsignedBigInt
+  assignedAt DateTime @default(now()) @map("assigned_at")
+  role       Role     @relation(fields: [roleId], references: [id], onUpdate: Restrict, map: "fk_user_roles_role")
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_user_roles_user")
+
+  @@id([userId, roleId])
+  @@index([roleId], map: "fk_user_roles_role")
+  @@map("user_roles")
+}
+
+model UserVerification {
+  id               BigInt                           @id @default(autoincrement()) @db.UnsignedBigInt
+  userId           BigInt                           @map("user_id") @db.UnsignedBigInt
+  verificationType UserVerificationVerificationType @map("verification_type")
+  status           UserVerificationStatus           @default(PENDING)
+  referenceNumber  String?                          @map("reference_number") @db.VarChar(120)
+  verifiedAt       DateTime?                        @map("verified_at")
+  expiresAt        DateTime?                        @map("expires_at")
+  createdAt        DateTime                         @default(now()) @map("created_at")
+  user             User                             @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_user_verifications_user")
+
+  @@index([userId, status], map: "idx_user_verifications_user_status")
+  @@map("user_verifications")
+}
+
+model User {
+  id                         BigInt                    @id @default(autoincrement()) @db.UnsignedBigInt
+  publicId                   String                    @unique(map: "public_id") @map("public_id") @db.Char(36)
+  fullName                   String                    @map("full_name") @db.VarChar(150)
+  phone                      String                    @unique(map: "phone") @db.VarChar(20)
+  email                      String?                   @unique(map: "email")
+  passwordHash               String                    @map("password_hash") @db.VarChar(255)
+  avatarUrl                  String?                   @map("avatar_url") @db.VarChar(500)
+  status                     UserStatus                @default(PENDING)
+  phoneVerifiedAt            DateTime?                 @map("phone_verified_at")
+  emailVerifiedAt            DateTime?                 @map("email_verified_at")
+  lastLoginAt                DateTime?                 @map("last_login_at")
+  createdAt                  DateTime                  @default(now()) @map("created_at")
+  /// @onUpdate CURRENT_TIMESTAMP
+  updatedAt                  DateTime                  @default(now()) @map("updated_at")
+  deletedAt                  DateTime?                 @map("deleted_at")
+  adminUser                  AdminUser?
+  advertisements             Advertisement[]
+  advocateAppointments       AdvocateAppointment[]
+  advocateProfile            AdvocateProfile?
+  authSessions               AuthSession[]
+  cart                       Cart?
+  commissions                Commission[]
+  conversationParticipants   ConversationParticipant[]
+  conversations              Conversation[]
+  doctorAppointments         DoctorAppointment[]
+  doctorProfile              DoctorProfile?
+  employerProfile            EmployerProfile?
+  foodOrders                 FoodOrder[]
+  jobApplications            JobApplication[]
+  messageReads               MessageRead[]
+  messages                   Message[]
+  notifications              Notification[]
+  orders                     Order[]
+  payments                   Payment[]
+  providerDocuments          ProviderDocument[]
+  providerEarnings           ProviderEarning[]
+  providerProfile            ProviderProfile?
+  restaurants                Restaurant[]
+  reviewsAsReviewerUser      Review[]                  @relation("ReviewReviewerUser")
+  reviewsAsTargetUser        Review[]                  @relation("ReviewTargetUser")
+  riderProfile               RiderProfile?
+  rides                      Ride[]
+  savedJobs                  SavedJob[]
+  sellerProfile              SellerProfile?
+  serviceBookings            ServiceBooking[]
+  serviceListings            ServiceListing[]
+  settlements                Settlement[]
+  userAddresses              UserAddress[]
+  userDevices                UserDevice[]
+  userProfile                UserProfile?
+  userRoleProfilesAsReviewer UserRoleProfile[]         @relation("UserRoleProfileReviewer")
+  userRoleProfilesAsUser     UserRoleProfile[]         @relation("UserRoleProfileUser")
+  userRoles                  UserRole[]
+  userVerifications          UserVerification[]
+  wallets                    Wallet[]
+
+  @@index([fullName], map: "idx_users_name")
+  @@index([status, createdAt], map: "idx_users_status_created")
+  @@map("users")
+}
+
+/// @check chk_wallet_transaction_amount: `amount` > 0
+model WalletTransaction {
+  id              BigInt                           @id @default(autoincrement()) @db.UnsignedBigInt
+  walletId        BigInt                           @map("wallet_id") @db.UnsignedBigInt
+  transactionType WalletTransactionTransactionType @map("transaction_type")
+  amount          Decimal                          @db.Decimal(14, 2)
+  referenceType   String?                          @map("reference_type") @db.VarChar(60)
+  referenceId     BigInt?                          @map("reference_id") @db.UnsignedBigInt
+  idempotencyKey  String                           @unique(map: "idempotency_key") @map("idempotency_key") @db.VarChar(100)
+  description     String?                          @db.VarChar(255)
+  createdAt       DateTime                         @default(now()) @map("created_at")
+  wallet          Wallet                           @relation(fields: [walletId], references: [id], onUpdate: Restrict, map: "fk_wallet_transactions_wallet")
+
+  @@index([walletId, createdAt], map: "idx_wallet_transactions_wallet_time")
+  @@map("wallet_transactions")
+}
+
+/// @check chk_wallet_balance: `balance` >= 0
+model Wallet {
+  id                 BigInt              @id @default(autoincrement()) @db.UnsignedBigInt
+  userId             BigInt              @map("user_id") @db.UnsignedBigInt
+  walletType         WalletWalletType    @map("wallet_type")
+  currency           String              @default("INR") @db.Char(3)
+  balance            Decimal             @default(0.00) @db.Decimal(14, 2)
+  status             WalletStatus        @default(ACTIVE)
+  createdAt          DateTime            @default(now()) @map("created_at")
+  walletTransactions WalletTransaction[]
+  user               User                @relation(fields: [userId], references: [id], onUpdate: Restrict, map: "fk_wallets_user")
+
+  @@unique([userId, walletType, currency], map: "uq_wallet_owner_type_currency")
+  @@map("wallets")
+}
+
+enum ConversationConversationType {
+  DIRECT
+  GROUP
+  SUPPORT
+}
+
+enum AdminUserStatus {
+  ACTIVE
+  DISABLED
+}
+
+enum CategoryCategoryType {
+  SERVICE
+  PRODUCT
+  JOB
+  FOOD
+}
+
+enum DeliveryTaskTaskType {
+  SHOPPING_ORDER
+  FOOD_ORDER
+}
+
+enum RiderProfileVehicleType {
+  BICYCLE
+  MOTORCYCLE
+  CAR
+  VAN
+  OTHER
+}
+
+enum UserProfileGender {
+  MALE
+  FEMALE
+  OTHER
+  UNDISCLOSED
+}
+
+enum UserVerificationVerificationType {
+  PHONE
+  EMAIL
+  IDENTITY
+  BUSINESS
+}
+
+enum WalletWalletType {
+  CUSTOMER
+  PROVIDER
+  RIDER
+  SELLER
+}
+
+enum WalletTransactionTransactionType {
+  CREDIT
+  DEBIT
+  HOLD
+  RELEASE
+  REFUND
+  ADJUSTMENT
+}
+
+enum AdApprovalDecision {
+  APPROVED
+  REJECTED
+}
+
+enum AuthSessionSessionType {
+  APP
+  ADMIN
+}
+
+enum LedgerAccountAccountType {
+  ASSET
+  LIABILITY
+  EQUITY
+  INCOME
+  EXPENSE
+}
+
+enum MessageMessageType {
+  TEXT
+  IMAGE
+  FILE
+  SYSTEM
+}
+
+enum PaymentPurpose {
+  SERVICE_BOOKING
+  DOCTOR_APPOINTMENT
+  ADVOCATE_APPOINTMENT
+  SHOPPING_ORDER
+  FOOD_ORDER
+  RIDE
+  WALLET_TOPUP
+}
+
+enum ServiceListingServiceType {
+  LOCAL
+  LEGAL
+}
+
+enum UserDeviceDeviceType {
+  ANDROID
+  IOS
+  WEB
+}
+
+enum UserVerificationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  EXPIRED
+}
+
+enum ProviderDocumentStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum RiderDocumentStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum RiderProfileVerificationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  SUSPENDED
+}
+
+enum SellerProfileVerificationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  SUSPENDED
+}
+
+enum UserRoleProfileStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  SUSPENDED
+}
+
+enum AdvocateAppointmentConsultationType {
+  IN_PERSON
+  ONLINE
+}
+
+enum DoctorAppointmentConsultationType {
+  IN_PERSON
+  ONLINE
+}
+
+enum EmployerProfileVerificationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  SUSPENDED
+}
+
+enum JobJobType {
+  FULL_TIME
+  PART_TIME
+  CONTRACT
+  TEMPORARY
+  INTERNSHIP
+}
+
+enum JobApplicationStatus {
+  APPLIED
+  SHORTLISTED
+  INTERVIEW
+  SELECTED
+  REJECTED
+  WITHDRAWN
+}
+
+enum ProviderProfileVerificationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  SUSPENDED
+}
+
+enum RefundStatus {
+  REQUESTED
+  PROCESSING
+  SUCCESS
+  FAILED
+  REJECTED
+}
+
+enum ServiceQuoteStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+  WITHDRAWN
+}
+
+enum WalletStatus {
+  ACTIVE
+  FROZEN
+  CLOSED
+}
+
+enum DeliveryTaskStatus {
+  PENDING
+  ASSIGNED
+  PICKED_UP
+  DELIVERED
+  CANCELLED
+  FAILED
+}
+
+enum JobWorkplaceType {
+  ONSITE
+  REMOTE
+  HYBRID
+}
+
+enum SettlementStatus {
+  PENDING
+  PROCESSING
+  PAID
+  FAILED
+  CANCELLED
+}
+
+enum AdvocateAppointmentStatus {
+  PENDING
+  CONFIRMED
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+}
+
+enum AdvocateProfileVerificationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  SUSPENDED
+}
+
+enum DoctorAppointmentStatus {
+  PENDING
+  CONFIRMED
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+}
+
+enum DoctorProfileVerificationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  SUSPENDED
+}
+
+enum ProviderEarningStatus {
+  PENDING
+  AVAILABLE
+  SETTLED
+  REVERSED
+}
+
+enum ServiceListingPricingModel {
+  FIXED
+  HOURLY
+  QUOTE
+  FREE
+}
+
+enum UserStatus {
+  ACTIVE
+  PENDING
+  SUSPENDED
+  DELETED
+}
+
+enum AdvertisementStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  REJECTED
+  PAUSED
+  EXPIRED
+}
+
+enum ServiceBookingPricingModel {
+  FIXED
+  HOURLY
+  QUOTE
+  FREE
+}
+
+enum FoodOrderPaymentStatus {
+  PENDING
+  PAID
+  FAILED
+  REFUNDED
+}
+
+enum RestaurantApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  SUSPENDED
+}
+
+enum FoodOrderStatus {
+  PLACED
+  ACCEPTED
+  PREPARING
+  READY
+  PICKED_UP
+  DELIVERED
+  CANCELLED
+}
+
+enum OrderPaymentStatus {
+  PENDING
+  PAID
+  FAILED
+  PARTIALLY_REFUNDED
+  REFUNDED
+}
+
+enum PaymentStatus {
+  CREATED
+  PENDING
+  SUCCESS
+  FAILED
+  CANCELLED
+  REFUNDED
+  PARTIALLY_REFUNDED
+}
+
+enum ProductStatus {
+  DRAFT
+  PENDING_APPROVAL
+  ACTIVE
+  REJECTED
+  INACTIVE
+}
+
+enum ServiceListingStatus {
+  DRAFT
+  PENDING_APPROVAL
+  PUBLISHED
+  REJECTED
+  PAUSED
+  ARCHIVED
+}
+
+enum OrderOrderStatus {
+  PLACED
+  CONFIRMED
+  PACKING
+  SHIPPED
+  DELIVERED
+  CANCELLED
+  RETURNED
+}
+
+enum ServiceBookingStatus {
+  REQUESTED
+  ACCEPTED
+  REJECTED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+  DISPUTED
+}
+
+enum RideStatus {
+  REQUESTED
+  ACCEPTED
+  ARRIVING
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+enum JobStatus {
+  DRAFT
+  PENDING_APPROVAL
+  PUBLISHED
+  CLOSED
+  REJECTED
+}

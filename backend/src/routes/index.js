@@ -1,0 +1,29 @@
+// Main API router: every feature's routes are mounted here under /api.
+const express = require('express');
+const healthRoutes = require('./health.routes');
+const authRoutes = require('./auth.routes');
+const userRoutes = require('./user.routes');
+const roleRoutes = require('./role.routes');
+const adminRoutes = require('./admin.routes');
+const providerRoutes = require('./provider.routes');
+const servicesRoutes = require('./services.routes');
+const customerRoutes = require('./customer.routes');
+const jobsRoutes = require('./jobs.routes');
+const notificationRoutes = require('./notification.routes');
+const privacyPolicyController = require('../controllers/privacyPolicy.controller');
+
+const router = express.Router();
+
+router.use('/health', healthRoutes);
+router.use('/auth', authRoutes);
+router.use('/users', userRoutes);
+router.use('/roles', roleRoutes);
+router.use('/admin', adminRoutes);
+router.use('/provider', providerRoutes);
+router.use('/services', servicesRoutes);
+router.use('/customer', customerRoutes);
+router.use('/jobs', jobsRoutes);
+router.use('/notifications', notificationRoutes);
+router.get('/privacy-policy', privacyPolicyController.getPublic); // public: also shown before login
+
+module.exports = router;

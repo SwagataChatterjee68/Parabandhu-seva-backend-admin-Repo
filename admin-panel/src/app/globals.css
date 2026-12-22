@@ -1,0 +1,186 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+/* Dark mode is class-based (next-themes adds "dark" to <html>). */
+@custom-variant dark (&:is(.dark *));
+
+/*
+ * PARA BANDHU SEVA design tokens.
+ * Brand colours come from the logo: deep green (primary) and orange (accent).
+ * Page = light grey, surfaces = white, sidebar = deep green.
+ */
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+  --font-heading: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+
+  --color-brand-green: var(--brand-green);
+  --color-brand-green-soft: var(--brand-green-soft);
+  --color-brand-orange: var(--brand-orange);
+  --color-brand-orange-soft: var(--brand-orange-soft);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-info: var(--info);
+
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-deep: var(--sidebar-deep);
+  --color-chart-5: var(--chart-5);
+  --color-chart-4: var(--chart-4);
+  --color-chart-3: var(--chart-3);
+  --color-chart-2: var(--chart-2);
+  --color-chart-1: var(--chart-1);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+:root {
+  --radius: 0.75rem;
+
+  /* Brand */
+  --brand-green: #15803d;
+  --brand-green-soft: #e7f6ea;
+  --brand-orange: #ea580c;
+  --brand-orange-soft: #fff1e6;
+
+  /* Surfaces */
+  --background: #f5f7f5;
+  --foreground: #142019;
+  --card: #ffffff;
+  --card-foreground: #142019;
+  --popover: #ffffff;
+  --popover-foreground: #142019;
+
+  /* Actions */
+  --primary: #15803d;
+  --primary-foreground: #ffffff;
+  --secondary: #eef5f0;
+  --secondary-foreground: #14532d;
+  --muted: #f0f3f1;
+  --muted-foreground: #5b6a61;
+  --accent: #e7f6ea;
+  --accent-foreground: #14532d;
+  --destructive: #dc2626;
+
+  /* Status */
+  --success: #15803d;
+  --warning: #c2410c;
+  --info: #0369a1;
+
+  /* Lines */
+  --border: #e2e8e4;
+  --input: #dbe3dd;
+  --ring: #22a447;
+
+  /* Charts: green, orange, sky, violet, pink */
+  --chart-1: #16a34a;
+  --chart-2: #f97316;
+  --chart-3: #0ea5e9;
+  --chart-4: #8b5cf6;
+  --chart-5: #ec4899;
+
+  /* Sidebar (deep green, white text; active item = bright green pill) */
+  --sidebar: #0f5228;
+  --sidebar-deep: #0a3d1d;
+  --sidebar-foreground: #ffffff;
+  --sidebar-primary: #2fae4e;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: rgb(255 255 255 / 0.1);
+  --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: rgb(255 255 255 / 0.12);
+  --sidebar-ring: #86efac;
+}
+
+.dark {
+  --brand-green: #22c55e;
+  --brand-green-soft: rgb(34 197 94 / 0.12);
+  --brand-orange: #fb923c;
+  --brand-orange-soft: rgb(251 146 60 / 0.12);
+
+  --background: #0c130f;
+  --foreground: #e6eee8;
+  --card: #131c16;
+  --card-foreground: #e6eee8;
+  --popover: #131c16;
+  --popover-foreground: #e6eee8;
+
+  --primary: #22c55e;
+  --primary-foreground: #052e16;
+  --secondary: #1a251e;
+  --secondary-foreground: #d1fadf;
+  --muted: #1a251e;
+  --muted-foreground: #98a89e;
+  --accent: #1b2d21;
+  --accent-foreground: #d1fadf;
+  --destructive: #f87171;
+
+  --success: #4ade80;
+  --warning: #fb923c;
+  --info: #38bdf8;
+
+  --border: rgb(255 255 255 / 0.09);
+  --input: rgb(255 255 255 / 0.14);
+  --ring: #22c55e;
+
+  --chart-1: #22c55e;
+  --chart-2: #fb923c;
+  --chart-3: #38bdf8;
+  --chart-4: #a78bfa;
+  --chart-5: #f472b6;
+
+  --sidebar: #0b2a17;
+  --sidebar-deep: #071c0f;
+  --sidebar-foreground: #e6f4ea;
+  --sidebar-primary: #22a447;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: rgb(255 255 255 / 0.08);
+  --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: rgb(255 255 255 / 0.08);
+  --sidebar-ring: #4ade80;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+  html {
+    @apply font-sans;
+  }
+}

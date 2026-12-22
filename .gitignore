@@ -1,0 +1,45 @@
+
+# Dependencies
+node_modules/
+**/node_modules/
+
+# Environment files - Never commit secrets
+.env
+.env.*
+!.env.example
+!.env.*.example
+
+# Next.js
+.next/
+**/.next/
+out/
+**/out/
+
+# Build output
+dist/
+build/
+coverage/
+
+# Logs
+logs/
+**/logs/
+*.log
+npm-debug.log*
+
+# Database backups and temporary files
+*.sql.bak
+*.dump
+*.backup
+*.tmp
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Editor files
+.vscode/
+.idea/
+
+# AI agent / tool configuration
+.agents/
+.claude/

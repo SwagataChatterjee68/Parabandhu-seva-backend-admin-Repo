@@ -1,0 +1,28 @@
+-- 20261217070117_restore_service_areas_provider_index (Phase 6.9A)
+-- Final deployment approval by the owner on 2026-12-17 ("Final deployment approval granted";
+-- apply ONLY this migration to parabandhu_seva). Live row counts re-checked against the backup
+-- immediately before deployment: unchanged (84 tables, 136 rows).
+-- Backup: D:\Backups\parabandhu_seva\parabandhu_seva_2026-12-17_before-20261217070117_restore_service_areas_provider_index.sql
+-- SHA256: 5141c95a32ef69578a91b396295a6186c1d235760ac16fa4716d20a8d1c896b7
+-- Restore test + dry run of this file in an isolated throwaway MariaDB server: OK.
+-- Restores the ordinary index `fk_service_areas_provider` (provider_id) on service_areas.
+--
+-- Why: 20261217063640_provider_coverage added UNIQUE KEY uq_service_areas_provider_service_circle,
+-- whose first column is provider_id. On the live server the old index had been created
+-- implicitly by the foreign key, so InnoDB dropped it as redundant. schema.prisma still declares
+-- @@index([providerId], map: "fk_service_areas_provider"), and replaying the migration history
+-- keeps it, so `prisma:check` reported this one difference. Created explicitly here, the index is
+-- an ordinary index that InnoDB will not drop automatically again.
+--
+-- Reviewed (MariaDB checklist, PRISMA_MIGRATION_WORKFLOW.md section 6):
+--   * One CREATE INDEX statement. No ALTER of columns, no DROP, MODIFY, CHANGE, RENAME, UPDATE,
+--     DELETE, INSERT or TRUNCATE. No data is read into or written by this migration.
+--   * Foreign keys fk_service_areas_provider and fk_service_areas_service_catalog are unchanged.
+--   * Matches exactly `prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --script`.
+--   * The already-applied 20261217063640_provider_coverage migration is not modified.
+--
+-- Reversal (forward-only; write a NEW migration if ever needed): DROP INDEX `fk_service_areas_provider`
+-- (the FK would then use uq_service_areas_provider_service_circle again).
+
+-- CreateIndex
+CREATE INDEX `fk_service_areas_provider` ON `service_areas`(`provider_id`);

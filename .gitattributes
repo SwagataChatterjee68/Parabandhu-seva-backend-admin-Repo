@@ -1,0 +1,3 @@
+# SQL migrations are checksummed (Prisma _prisma_migrations, legacy schema_migrations).
+# Keep them byte-identical on every OS: always LF, never CRLF.
+*.sql text eol=lf
