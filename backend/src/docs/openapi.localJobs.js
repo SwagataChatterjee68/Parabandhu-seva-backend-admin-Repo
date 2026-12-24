@@ -295,6 +295,7 @@ const buildLocalJobsDocs = ({ errorRef, commonAuthErrors, activeRoleHeaderParam 
         isApplicationOpen: { type: 'boolean' },
         publishedAt: { type: 'string', format: 'date-time', nullable: true },
         status: { type: 'string', enum: ['DRAFT', 'PUBLISHED', 'ARCHIVED'], description: 'Admin responses only' },
+        notifiedAt: { type: 'string', format: 'date-time', nullable: true, description: 'When the push notification was sent. Admin responses only' },
       },
     },
     GovtJobNoticeRequest: {
@@ -530,7 +531,13 @@ const buildLocalJobsDocs = ({ errorRef, commonAuthErrors, activeRoleHeaderParam 
         ],
         responses: { 200: okJson('items, pagination, statusCounts') },
       }),
-      post: adminOp(T.admin, 'Create a government job notice', { body: jsonBody('GovtJobNoticeRequest'), responses: { 201: okJson('Notice created') } }),
+      post: adminOp(T.admin, 'Create a government job notice', { body: jsonBody('GovtJobNoticeRequest'), responses: { 201: okJson('Notice created. Created as PUBLISHED: a push notification goes to all app devices; data.push = { status: SENT | PENDING | SKIPPED | FAILED, reason, message, notifiedAt }, otherwise null') } }),
+    },
+    '/api/admin/govt-notices/{publicId}/notify': {
+      post: adminOp(T.admin, 'Send the push notification of a published notice again after it failed', {
+        params: [uuidParam('publicId')],
+        responses: { 200: okJson('data: { notice, push }. Already announced: push.status is SKIPPED and nothing is sent'), 404: errorRef('Notice not found'), 409: errorRef('Not published (NOTICE_NOT_PUBLISHED)') },
+      }),
     },
     '/api/admin/govt-notices/{publicId}': {
       get: adminOp(T.admin, 'Get a notice', { params: [uuidParam('publicId')], responses: { 200: okJson('Notice'), 404: errorRef('Notice not found') } }),
@@ -544,7 +551,7 @@ const buildLocalJobsDocs = ({ errorRef, commonAuthErrors, activeRoleHeaderParam 
           required: true,
           content: { 'application/json': { schema: { type: 'object', additionalProperties: false, required: ['status'], properties: { status: { type: 'string', enum: ['DRAFT', 'PUBLISHED', 'ARCHIVED'] } } } } },
         },
-        responses: { 200: okJson('Notice status changed'), 404: errorRef('Notice not found'), 409: errorRef('Same status (NOTICE_STATUS_UNCHANGED)') },
+        responses: { 200: okJson('Notice status changed. The first PUBLISHED also sends the push notification (data.push)'), 404: errorRef('Notice not found'), 409: errorRef('Same status (NOTICE_STATUS_UNCHANGED)') },
       }),
     },
   };

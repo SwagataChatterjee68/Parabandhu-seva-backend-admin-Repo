@@ -161,6 +161,9 @@ export const updateGovtNotice = (publicId, body) => apiRequest(noticePath(public
 export const setGovtNoticeStatus = (publicId, status) =>
   apiRequest(`${noticePath(publicId)}/status`, { auth: true, method: "PATCH", body: { status } });
 
+/** Sends the push notification of a published notice again after it failed. @param {string} publicId */
+export const notifyGovtNotice = (publicId) => apiRequest(`${noticePath(publicId)}/notify`, { auth: true, method: "POST", body: {} });
+
 /** @param {string} publicId */
 export const deleteGovtNotice = (publicId) => apiRequest(noticePath(publicId), { auth: true, method: "DELETE" });
 

@@ -31,7 +31,7 @@ describe('OpenAPI & Swagger UI', () => {
       (sum, item) => sum + Object.keys(item).filter((k) => ['get', 'post', 'put', 'patch', 'delete'].includes(k)).length,
       0
     );
-    assert.equal(operationCount, 152, 'All 152 existing backend operations must be documented');
+    assert.equal(operationCount, 153, 'All 153 existing backend operations must be documented');
     // App Local Jobs (26) + notifications (3) + admin job applications / Government notices (5 paths, 7 operations).
     for (const [path, method, tag, auth] of [
       ['/api/jobs/categories', 'get', 'App Local Jobs', null],

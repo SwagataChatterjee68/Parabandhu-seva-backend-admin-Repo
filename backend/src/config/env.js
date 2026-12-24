@@ -5,6 +5,7 @@
 const path = require('path');
 require('dotenv').config({ path: path.resolve(__dirname, '../../.env'), quiet: true });
 const { assertMainDatabaseName } = require('./databasePolicy');
+const { parseCa } = require('./databaseSsl');
 
 const toInt = (value, fallback) => {
   const n = parseInt(value, 10);
@@ -54,6 +55,8 @@ const config = {
     // Required, no fallback. Must be `parabandhu_seva` (single-database policy,
     // src/config/databasePolicy.js); checked below, before anything can connect.
     database: process.env.DB_NAME,
+    // CA certificate of a managed database server; null = no TLS (src/config/databaseSsl.js).
+    sslCa: parseCa(process.env.DB_SSL_CA),
     connectionLimit: toInt(process.env.DB_CONNECTION_LIMIT, 10),
     // Separate, smaller pool for Prisma (src/config/prisma.js). It opens connections
     // only when Prisma is first used; in Prisma phase P1 nothing uses it yet.
@@ -134,6 +137,8 @@ const config = {
     serviceAccountPath: (process.env.FIREBASE_SERVICE_ACCOUNT_PATH || '').trim(),
     clientEmail: (process.env.FIREBASE_CLIENT_EMAIL || '').trim(),
     privateKey: process.env.FIREBASE_PRIVATE_KEY || '',
+    // FCM topic the app subscribes to for Government Jobs & Exams notices.
+    govtJobsTopic: (process.env.FCM_GOVT_JOBS_TOPIC || 'govt_jobs').trim(),
   },
 
   // Admin dashboard reporting. Daily trend buckets are counted in this fixed UTC

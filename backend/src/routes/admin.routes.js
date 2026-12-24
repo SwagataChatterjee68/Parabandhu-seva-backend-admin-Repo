@@ -7,7 +7,7 @@ const settingsController = require('../controllers/adminSettings.controller');
 const privacyPolicyController = require('../controllers/privacyPolicy.controller');
 const { privacyPolicyBody } = require('../validators/privacyPolicy.validators');
 const { discoverySettingsSchema } = require('../services/discovery/settings');
-const { emptyQuery } = require('../validators/provider.validators');
+const { emptyQuery, emptyBody } = require('../validators/provider.validators');
 const jobController = require('../controllers/adminJob.controller');
 const bookingController = require('../controllers/adminServiceBooking.controller');
 const { adminBookingListQuery, adminBookingParams, bookingSettingsBody } = require('../validators/adminServiceBooking.validators');
@@ -297,6 +297,7 @@ router.patch(
   validate({ params: gv.noticeParams, body: gv.noticeStatusBody }),
   jobController.setNoticeStatus
 );
+router.post('/govt-notices/:publicId/notify', jobsManage, validate({ params: gv.noticeParams, body: emptyBody }), jobController.notifyNotice);
 router.delete('/govt-notices/:publicId', jobsManage, validate({ params: gv.noticeParams }), jobController.deleteNotice);
 
 module.exports = router;

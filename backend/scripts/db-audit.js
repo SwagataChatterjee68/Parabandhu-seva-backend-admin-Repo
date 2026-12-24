@@ -30,6 +30,7 @@ const audit = async ({ database = config.db.database } = {}) => {
     password: config.db.password,
     database,
     charset: 'utf8mb4',
+    ssl: require('../src/config/databaseSsl').sslOption(config.db.sslCa),
   });
   try {
     await conn.query('START TRANSACTION READ ONLY');

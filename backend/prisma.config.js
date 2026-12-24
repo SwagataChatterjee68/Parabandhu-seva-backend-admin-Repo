@@ -12,6 +12,7 @@
 // Guarded deployment configuration remains separate in `prisma.deploy.config.js`.
 const { defineConfig } = require('prisma/config');
 const config = require('./src/config/env');
+const { prismaSslQuery } = require('./src/config/databaseSsl');
 const { assertMainDatabaseName } = require('./src/config/databasePolicy');
 const { assertAllowedCliCommand } = require('./scripts/lib/prismaCliGuard');
 
@@ -24,6 +25,6 @@ module.exports = defineConfig({
   schema: 'prisma/schema.prisma',
   migrations: { path: 'prisma/migrations' },
   datasource: {
-    url: `mysql://${credentials}@${config.db.host}:${config.db.port}/${targetDatabase}`,
+    url: `mysql://${credentials}@${config.db.host}:${config.db.port}/${targetDatabase}${prismaSslQuery(config.db.sslCa)}`,
   },
 });

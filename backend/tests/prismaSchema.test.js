@@ -74,7 +74,8 @@ before(() => {
 describe('Prisma setup & configuration safety', () => {
   test(`packages are pinned to exactly ${PRISMA_VERSION}`, () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(BACKEND, 'package.json'), 'utf8'));
-    assert.equal(pkg.devDependencies.prisma, PRISMA_VERSION);
+    // A normal dependency: hosts that remove devDependencies after the build still need it for `migrate deploy`.
+    assert.equal(pkg.dependencies.prisma, PRISMA_VERSION);
     assert.equal(pkg.dependencies['@prisma/client'], PRISMA_VERSION);
     assert.equal(pkg.dependencies['@prisma/adapter-mariadb'], PRISMA_VERSION);
     for (const name of ['prisma', '@prisma/client', '@prisma/adapter-mariadb']) {
@@ -82,6 +83,21 @@ describe('Prisma setup & configuration safety', () => {
       assert.equal(installed.version, PRISMA_VERSION, `${name} installed version`);
     }
     assert.ok(pkg.dependencies.mysql2, 'mysql2 is still a dependency');
+  });
+
+  test('DB_SSL_CA: empty = no TLS, invalid = refused, valid = certificate always verified', () => {
+    const { parseCa, sslOption, prismaSslQuery } = require('../src/config/databaseSsl');
+    assert.equal(parseCa(''), null);
+    assert.equal(sslOption(null), undefined);
+    assert.equal(prismaSslQuery(null), '');
+    assert.throws(() => parseCa('not a certificate'), /DB_SSL_CA/);
+    const pem = require('node:tls').rootCertificates[0];
+    const ca = parseCa(pem.replace(/\n/g, '\\n'));
+    assert.equal(ca.trim(), pem.trim());
+    assert.deepEqual(sslOption(ca), { ca, rejectUnauthorized: true });
+    const q = new URLSearchParams(prismaSslQuery(ca));
+    assert.equal(q.get('sslaccept'), 'strict');
+    assert.equal(fs.readFileSync(q.get('sslcert'), 'utf8'), ca);
   });
 
   test('JavaScript generator (prisma-client-js) writing to backend/generated/prisma', () => {

@@ -1,5 +1,5 @@
-// Firebase Admin SDK - used ONLY to verify Firebase ID tokens for Google Login
-// (POST /api/auth/google). Backend sessions and JWTs stay with services/auth.
+// Firebase Admin SDK - used to verify Firebase ID tokens for Google Login
+// (POST /api/auth/google) and to send push notifications (FCM). Backend sessions and JWTs stay with services/auth.
 //
 // Configuration (backend/.env, see .env.example):
 //   FIREBASE_PROJECT_ID             required, e.g. parabandhu-seva
@@ -8,8 +8,8 @@
 //   - or -
 //   FIREBASE_CLIENT_EMAIL + FIREBASE_PRIVATE_KEY (PEM; line breaks may be written as \n)
 //
-// The SDK is initialised lazily, once, on the first Google sign-in. Missing or invalid
-// configuration never stops the API: only Google sign-in answers 503. Key material is
+// The SDK is initialised lazily, once, on first use. Missing or invalid
+// configuration never stops the API: Google sign-in answers 503 and pushes are not sent. Key material is
 // never logged, returned or included in error messages.
 const fs = require('fs');
 const path = require('path');
@@ -64,24 +64,28 @@ const loadServiceAccount = (fb) => {
   return { projectId: fb.projectId, clientEmail: fb.clientEmail, privateKey };
 };
 
-// Creates (or reuses) the named Firebase app and returns its Auth service.
-const createFirebaseAuth = (fb, appName = APP_NAME) => {
-  // Required lazily so the SDK is loaded only when Google Login is actually used.
+// Creates (or reuses) the named Firebase app.
+const createFirebaseApp = (fb, appName = APP_NAME) => {
+  // Required lazily so the SDK is loaded only when Firebase is actually used.
   // eslint-disable-next-line global-require
   const { initializeApp, getApps, cert } = require('firebase-admin/app');
-  // eslint-disable-next-line global-require
-  const { getAuth } = require('firebase-admin/auth');
 
   const existing = getApps().find((app) => app.name === appName);
-  if (existing) return getAuth(existing);
+  if (existing) return existing;
   if (!isConfigured(fb)) throw new FirebaseConfigError('NOT_CONFIGURED', 'Firebase is not configured (FIREBASE_PROJECT_ID and credentials)');
 
   const serviceAccount = loadServiceAccount(fb);
   try {
-    return getAuth(initializeApp({ credential: cert(serviceAccount), projectId: fb.projectId }, appName));
+    return initializeApp({ credential: cert(serviceAccount), projectId: fb.projectId }, appName);
   } catch (err) {
     throw new FirebaseConfigError('INVALID', `Firebase Admin could not be initialised (${err.code || err.name})`);
   }
+};
+
+const createFirebaseAuth = (fb, appName = APP_NAME) => {
+  const app = createFirebaseApp(fb, appName);
+  // eslint-disable-next-line global-require
+  return require('firebase-admin/auth').getAuth(app);
 };
 
 let auth = null;
@@ -102,6 +106,15 @@ const verifyIdToken = async (idToken) => {
   return getFirebaseAuth().verifyIdToken(idToken, true);
 };
 
+// Sends one FCM message (services/govtNoticePush.service.js builds it). Rejects with the
+// SDK's error or a FirebaseConfigError. Automated tests can never send a real push.
+const sendMessage = async (message) => {
+  if (config.isTest) throw new Error('Push notifications are disabled when NODE_ENV=test');
+  const app = createFirebaseApp(config.firebase);
+  // eslint-disable-next-line global-require
+  return require('firebase-admin/messaging').getMessaging(app).send(message);
+};
+
 // Automated tests only: replaces the network-bound verification with a stub.
 // { projectId, verify(idToken) } or null to restore the real SDK.
 const setTestOverride = (override) => {
@@ -117,5 +130,6 @@ module.exports = {
   createFirebaseAuth,
   getProjectId,
   verifyIdToken,
+  sendMessage,
   setTestOverride,
 };

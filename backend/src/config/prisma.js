@@ -19,6 +19,7 @@
 //   TINYINT(1) -> true/false, duplicate key -> error code P2002,
 //   CHECK constraint failure -> P2039 (MariaDB errno 4025 in err.meta).
 const config = require('./env');
+const { sslOption } = require('./databaseSsl');
 const { SESSION_SETUP_SQL } = require('./dbSession');
 const { assertDatabaseAccessAllowed } = require('./databasePolicy');
 
@@ -39,6 +40,7 @@ const createClient = () => {
     user: config.db.user,
     password: config.db.password,
     database: config.db.database,
+    ssl: sslOption(config.db.sslCa),
     connectionLimit: config.db.prismaConnectionLimit,
     connectTimeout: 10000,
     initSql: SESSION_SETUP_SQL,

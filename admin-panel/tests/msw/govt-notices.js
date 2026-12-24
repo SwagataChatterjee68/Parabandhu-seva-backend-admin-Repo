@@ -53,10 +53,12 @@ export const NOTICE_ITEMS = [
 const ok = (message, data, status = 200) => HttpResponse.json({ success: true, message, data }, { status });
 const STATUSES = ["DRAFT", "PUBLISHED", "ARCHIVED"];
 
+export const SENT = { status: "SENT", reason: "SENT", message: "Notification sent to app users.", notifiedAt: "2026-12-23T10:00:00.000Z" };
+
 /** In-memory Government notices backend for component tests. */
-export function govtNoticesBackend({ notices = NOTICE_ITEMS } = {}) {
+export function govtNoticesBackend({ notices = NOTICE_ITEMS, push = SENT } = {}) {
   let items = notices.map((n) => ({ ...n }));
-  const calls = { list: [], create: [], update: [], status: [], remove: [] };
+  const calls = { list: [], create: [], update: [], status: [], remove: [], notify: [] };
 
   const handlers = [
     http.get(`${API}/admin/govt-notices`, ({ request }) => {
@@ -75,13 +77,18 @@ export function govtNoticesBackend({ notices = NOTICE_ITEMS } = {}) {
       calls.create.push(body);
       const created = { ...NOTICE_ITEMS[1], ...body, publicId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc" };
       items = [created, ...items];
-      return ok("Notice created", { notice: created }, 201);
+      return ok("Notice created", { notice: created, push: body.status === "PUBLISHED" ? push : null }, 201);
+    }),
+    http.post(`${API}/admin/govt-notices/:publicId/notify`, ({ params }) => {
+      calls.notify.push(params.publicId);
+      items = items.map((n) => (n.publicId === params.publicId ? { ...n, notifiedAt: SENT.notifiedAt } : n));
+      return ok(SENT.message, { notice: items.find((n) => n.publicId === params.publicId), push: SENT });
     }),
     http.patch(`${API}/admin/govt-notices/:publicId/status`, async ({ params, request }) => {
       const body = await request.json();
       calls.status.push({ publicId: params.publicId, body });
       items = items.map((n) => (n.publicId === params.publicId ? { ...n, status: body.status } : n));
-      return ok("Notice status changed", { notice: items.find((n) => n.publicId === params.publicId) });
+      return ok("Notice status changed", { notice: items.find((n) => n.publicId === params.publicId), push: body.status === "PUBLISHED" ? push : null });
     }),
     http.patch(`${API}/admin/govt-notices/:publicId`, async ({ params, request }) => {
       const body = await request.json();

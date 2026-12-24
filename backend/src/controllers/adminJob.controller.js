@@ -2,6 +2,8 @@
 const categoriesService = require('../services/admin/jobCategories.service');
 const jobsService = require('../services/admin/jobs.service');
 const govtNotices = require('../services/govtNotices.service');
+const ApiError = require('../utils/ApiError');
+const govtNoticePush = require('../services/govtNoticePush.service');
 
 // --- Job Categories ---
 
@@ -108,9 +110,17 @@ const getNotice = async (req, res) => {
   res.json({ success: true, message: 'Notice', data: { notice } });
 };
 
+// Announces a published notice to app users. `push` tells the admin what happened; it is
+// null when nothing was published. A failed push never fails the request.
+const withPush = async (notice, req) => {
+  if (notice.status !== 'PUBLISHED') return { notice, push: null };
+  const push = await govtNoticePush.announce({ admin: req.admin, publicId: notice.publicId, req });
+  return { notice: { ...notice, notifiedAt: push.notifiedAt }, push };
+};
+
 const createNotice = async (req, res) => {
   const notice = await govtNotices.create({ admin: req.admin, data: req.validated.body, req });
-  res.status(201).json({ success: true, message: notice.status === 'PUBLISHED' ? 'Notice created and published' : 'Notice saved as draft', data: { notice } });
+  res.status(201).json({ success: true, message: notice.status === 'PUBLISHED' ? 'Notice created and published' : 'Notice saved as draft', data: await withPush(notice, req) });
 };
 
 const updateNotice = async (req, res) => {
@@ -120,7 +130,17 @@ const updateNotice = async (req, res) => {
 
 const setNoticeStatus = async (req, res) => {
   const notice = await govtNotices.setStatus({ admin: req.admin, publicId: req.validated.params.publicId, status: req.validated.body.status, req });
-  res.json({ success: true, message: NOTICE_STATUS_MESSAGES[notice.status], data: { notice } });
+  res.json({ success: true, message: NOTICE_STATUS_MESSAGES[notice.status], data: await withPush(notice, req) });
+};
+
+// Retry for a published notice whose push failed. Already announced: SKIPPED, nothing is sent.
+const notifyNotice = async (req, res) => {
+  const notice = await govtNotices.adminGet(req.validated.params.publicId);
+  if (notice.status !== 'PUBLISHED') {
+    throw new ApiError(409, 'Publish the notice first', undefined, 'NOTICE_NOT_PUBLISHED');
+  }
+  const data = await withPush(notice, req);
+  res.json({ success: true, message: data.push.message, data });
 };
 
 const deleteNotice = async (req, res) => {
@@ -154,5 +174,6 @@ module.exports = {
   createNotice,
   updateNotice,
   setNoticeStatus,
+  notifyNotice,
   deleteNotice,
 };

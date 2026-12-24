@@ -502,6 +502,7 @@ model GovtJobNotice {
   attachmentUrl        String?             @map("attachment_url") @db.VarChar(500)
   status               GovtJobNoticeStatus @default(DRAFT)
   publishedAt          DateTime?           @map("published_at")
+  notifiedAt           DateTime?           @map("notified_at")
   createdByAdminId     BigInt?             @map("created_by_admin_id") @db.UnsignedBigInt
   createdAt            DateTime            @default(now()) @map("created_at")
   /// @onUpdate CURRENT_TIMESTAMP

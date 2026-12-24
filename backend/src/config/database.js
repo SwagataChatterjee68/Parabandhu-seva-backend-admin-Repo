@@ -11,6 +11,7 @@
 // strings - so user input cannot inject SQL.
 const mysql = require('mysql2/promise');
 const config = require('./env');
+const { sslOption } = require('./databaseSsl');
 
 const pool = mysql.createPool({
   host: config.db.host,
@@ -18,6 +19,7 @@ const pool = mysql.createPool({
   user: config.db.user,
   password: config.db.password,
   database: config.db.database,
+  ssl: sslOption(config.db.sslCa),
   connectionLimit: config.db.connectionLimit,
   waitForConnections: true,
   queueLimit: 0,

@@ -123,7 +123,10 @@ describe("Govt Jobs & Exams UI", () => {
     await user.selectOptions(within(dialog).getByLabelText("Notice type *"), "RECRUITMENT");
     await user.type(within(dialog).getByLabelText("Last date"), "2027-03-01");
     await user.click(within(dialog).getByLabelText(/Publish now/));
-    await user.click(within(dialog).getByRole("button", { name: "Save notice" }));
+    await user.click(within(dialog).getByRole("button", { name: "Publish notice" }));
+    const confirm = await screen.findByRole("alertdialog");
+    expect(backend.calls.create).toHaveLength(0);
+    await user.click(within(confirm).getByRole("button", { name: "Publish and notify" }));
 
     await waitFor(() => expect(backend.calls.create).toHaveLength(1));
     expect(backend.calls.create[0]).toMatchObject({
@@ -135,6 +138,31 @@ describe("Govt Jobs & Exams UI", () => {
       lastDate: "2027-03-01",
       status: "PUBLISHED",
     });
+    expect(toasts.success).toHaveBeenCalledWith("Notice published.");
+    expect(toasts.success).toHaveBeenCalledWith("Notification sent to app users.");
+  });
+
+  it("offers to send the notification again only while users were not notified", async () => {
+    const backend = govtNoticesBackend();
+    server.use(...backend.handlers);
+    const user = userEvent.setup();
+    renderWithProviders(<GovtNoticesView />);
+    await user.click(await screen.findByRole("button", { name: `Send notification for ${NOTICE_ITEMS[0].title}` }));
+    expect(screen.queryByRole("button", { name: `Send notification for ${NOTICE_ITEMS[1].title}` })).not.toBeInTheDocument();
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Send notification" }));
+    expect(await screen.findByText("Users notified")).toBeInTheDocument();
+    expect(backend.calls.notify).toEqual([NOTICE_ITEMS[0].publicId]);
+    expect(screen.queryByRole("button", { name: /^Send notification for/ })).not.toBeInTheDocument();
+  });
+
+  it("shows a failed notification without hiding that the notice was published", async () => {
+    const push = { status: "FAILED", reason: "SEND_FAILED", message: "Notification not sent. Please try again.", notifiedAt: null };
+    server.use(...govtNoticesBackend({ push }).handlers);
+    const user = userEvent.setup();
+    renderWithProviders(<GovtNoticesView />);
+    await user.click(await screen.findByRole("button", { name: `Publish ${NOTICE_ITEMS[1].title}` }));
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Publish" }));
+    await waitFor(() => expect(toasts.error).toHaveBeenCalledWith(push.message));
     expect(toasts.success).toHaveBeenCalledWith("Notice published.");
   });
 

@@ -42,6 +42,7 @@ const toPublicDto = (r) => ({
 const toAdminDto = (r) => ({
   ...toPublicDto(r),
   status: r.status,
+  notifiedAt: r.notifiedAt ?? null, // when app users got the push notification
   createdBy: r.createdByAdmin?.user?.fullName ?? null,
   createdAt: r.createdAt,
   updatedAt: r.updatedAt,

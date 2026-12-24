@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { ExternalLink, FilterX, Landmark, Pencil, Plus, Trash2 } from "lucide-react";
+import { Bell, ExternalLink, FilterX, Landmark, Pencil, Plus, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -17,11 +17,12 @@ import { Pagination } from "@/components/common/Pagination";
 import { SearchInput } from "@/components/common/SearchInput";
 import { StatusBadge } from "@/components/common/StatusBadge";
 import { NOTICE_SCOPES, NOTICE_SCOPE_LABELS, NOTICE_STATUS_TABS, NOTICE_TYPE_LABELS, NOTICE_TYPES } from "@/constants/jobs";
-import { deleteGovtNotice, govtNoticeKeys, listGovtNotices, setGovtNoticeStatus } from "@/lib/api/jobs";
+import { deleteGovtNotice, govtNoticeKeys, listGovtNotices, notifyGovtNotice, setGovtNoticeStatus } from "@/lib/api/jobs";
 import { useUrlState } from "@/lib/hooks/use-url-state";
 import { cn } from "@/lib/utils";
 import { formatDate } from "@/features/jobs/job-filters";
 import { GovtNoticeFormDialog } from "./GovtNoticeFormDialog";
+import { showPushResult } from "./push-result";
 
 const STATUSES = ["DRAFT", "PUBLISHED", "ARCHIVED"];
 const SCOPE_OPTIONS = [{ value: "", label: "Central & state" }, ...NOTICE_SCOPES];
@@ -70,6 +71,7 @@ export function GovtNoticesView() {
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState(null);
   const [statusTarget, setStatusTarget] = useState(null);
+  const [notifyTarget, setNotifyTarget] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
 
   const listQuery = useQuery({
@@ -80,12 +82,23 @@ export function GovtNoticesView() {
 
   const statusMutation = useMutation({
     mutationFn: ({ notice, to }) => setGovtNoticeStatus(notice.publicId, to),
-    onSuccess: async (_data, { to }) => {
+    onSuccess: async (data, { to }) => {
       await queryClient.invalidateQueries({ queryKey: govtNoticeKeys.all });
       toast.success(STATUS_DONE[to]);
+      showPushResult(data?.push);
       setStatusTarget(null);
     },
     onError: (e) => toast.error(e?.message || "Could not change the notice status."),
+  });
+
+  const notifyMutation = useMutation({
+    mutationFn: (notice) => notifyGovtNotice(notice.publicId),
+    onSuccess: async (data) => {
+      await queryClient.invalidateQueries({ queryKey: govtNoticeKeys.all });
+      showPushResult(data?.push);
+      setNotifyTarget(null);
+    },
+    onError: (e) => toast.error(e?.message || "Could not send the notification."),
   });
 
   const deleteMutation = useMutation({
@@ -125,6 +138,12 @@ export function GovtNoticesView() {
           {a.label}
         </Button>
       ))}
+      {n.status === "PUBLISHED" && !n.notifiedAt && (
+        <Button variant="outline" size="sm" aria-label={`Send notification for ${n.title}`} onClick={() => setNotifyTarget(n)}>
+          <Bell className="mr-1 size-3.5" aria-hidden="true" />
+          Send notification
+        </Button>
+      )}
       <Button variant="ghost" size="sm" aria-label={`Delete ${n.title}`} onClick={() => setDeleteTarget(n)}>
         <Trash2 className="size-3.5" aria-hidden="true" />
       </Button>
@@ -205,6 +224,7 @@ export function GovtNoticesView() {
                       <div className="flex flex-wrap items-center gap-2">
                         <p className="font-medium text-foreground">{n.title}</p>
                         <StatusBadge status={n.status} />
+                        {n.notifiedAt && <Badge variant="outline">Users notified</Badge>}
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                         <span>{n.organization}</span>
@@ -250,12 +270,23 @@ export function GovtNoticesView() {
         title={statusTarget ? `${statusTarget.label}: "${statusTarget.notice.title}"?` : ""}
         description={
           statusTarget?.to === "PUBLISHED"
-            ? "The notice will be visible in the app."
+            ? statusTarget.notice.notifiedAt
+              ? "The notice will be visible in the app. Users were already notified, so no new notification is sent."
+              : "The notice will be visible in the app and a notification goes to all app users. A sent notification cannot be taken back."
             : "The notice will no longer be visible in the app."
         }
         confirmLabel={statusTarget?.label ?? "Confirm"}
         pending={statusMutation.isPending}
         onConfirm={() => statusMutation.mutate(statusTarget)}
+      />
+      <ConfirmDialog
+        open={Boolean(notifyTarget)}
+        onOpenChange={(open) => (!open ? setNotifyTarget(null) : undefined)}
+        title={notifyTarget ? `Notify all app users about "${notifyTarget.title}"?` : ""}
+        description="A notification goes to every device that has notifications on. It cannot be taken back."
+        confirmLabel="Send notification"
+        pending={notifyMutation.isPending}
+        onConfirm={() => notifyMutation.mutate(notifyTarget)}
       />
       <ConfirmDialog
         open={Boolean(deleteTarget)}

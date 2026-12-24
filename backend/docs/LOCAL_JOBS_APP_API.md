@@ -440,7 +440,26 @@ Notices are written by the admin team in the admin panel (**Govt Jobs & Exams**)
 | `JOB_APPLICATION_WITHDRAWN` | Poster | Applicants of `data.jobPublicId` |
 | `JOB_APPROVED` / `JOB_REJECTED` / `JOB_CLOSED` | Poster | My posted job (`data.jobPublicId`) |
 
-These are in-app notifications (stored on the server). Push notifications (FCM) are not sent yet; poll `unreadCount` when the app opens or the Local Jobs screen is shown.
+These are in-app notifications (stored on the server). Poll `unreadCount` when the app opens or the Local Jobs screen is shown. The types above are not sent as push notifications.
+
+### Push notifications: Government Jobs & Exams
+
+When an admin publishes a notice for the first time (any notice type), the server sends one Firebase Cloud Messaging (FCM) message to the topic **`govt_jobs`**. Every device subscribed to that topic receives it. No login and no backend call is needed. Edits, archiving and publishing again send nothing. These pushes are not listed in `GET /api/notifications`.
+
+```json
+{ "notification": { "title": "Admit card out: SSC CGL 2027", "body": "Staff Selection Commission · Exam: 20 Apr 2027" },
+  "data": { "type": "GOVT_JOB_NOTICE", "noticePublicId": "…", "noticeType": "ADMIT_CARD" } }
+```
+
+What the app must do (Flutter: `firebase_core`, `firebase_messaging`, `flutter_local_notifications`), using the **same Firebase project** as the server:
+
+1. Ask for notification permission (Android 13+ and iOS): `FirebaseMessaging.instance.requestPermission()`.
+2. Create the Android notification channel with id **`govt_jobs`** and high importance, before the first message arrives.
+3. Subscribe on every app start, signed in or not: `FirebaseMessaging.instance.subscribeToTopic('govt_jobs')`. On iOS, wait until `getAPNSToken()` returns a value.
+4. Settings switch "Govt job notifications": off calls `unsubscribeFromTopic('govt_jobs')`. Remember the choice, so step 3 does not subscribe again.
+5. Open the notice when the user taps: handle both `getInitialMessage()` (app was closed) and `onMessageOpenedApp` (app was in the background). When `data.type == 'GOVT_JOB_NOTICE'`, load `GET /api/jobs/govt-notices/{noticePublicId}`. On `404`, show the notices list.
+6. While the app is open Android shows nothing by itself: show `onMessage` with `flutter_local_notifications` and open the same screen on tap.
+7. iOS: enable Push Notifications in Xcode and upload an APNs key in the Firebase console.
 
 ---
 
@@ -450,7 +469,7 @@ Everything above is managed in the admin panel (permission `jobs.manage`):
 
 - **Job Categories**: name, description, **icon**, sort order (lowest first = home-screen order), active. "Add common categories" adds the 8 app categories.
 - **Local Jobs**: admin-posted jobs, and jobs posted from the app by approved employers (`source = EMPLOYER`, filter "Posted by employers") waiting for approval → Publish / Reject (with reason) / Close. Job details show the applicants.
-- **Govt Jobs & Exams**: create / edit / publish / archive / delete notices.
+- **Govt Jobs & Exams**: create / edit / publish / archive / delete notices. The first publish notifies all app devices; if that fails, the notice shows **Send notification** to try again.
 - **Job Applications**: every application from the app, newest first and grouped by day: who applied (name, phone, email, message, resume link), for which job, at what time, and its status. Filters: search, status, one job, date range (Today / Last 7 days / Last 30 days or any From–To).
 
 Admin APIs: `/api/admin/job-categories`, `/api/admin/jobs` (+ `GET /api/admin/jobs/{publicId}/applications`), `GET /api/admin/job-applications?q=&status=&jobPublicId=&from=YYYY-MM-DD&to=YYYY-MM-DD`, `/api/admin/govt-notices` (+ `PATCH /{publicId}/status`).

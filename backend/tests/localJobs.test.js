@@ -36,6 +36,8 @@ const postedJobs = require('../src/services/jobs/postedJobs.service');
 const alerts = require('../src/services/jobs/jobAlerts.service');
 const notifications = require('../src/services/notification.service');
 const govtNotices = require('../src/services/govtNotices.service');
+const govtNoticePush = require('../src/services/govtNoticePush.service');
+const { FirebaseConfigError } = require('../src/config/firebase');
 const adminJobs = require('../src/services/admin/jobs.service');
 const jobCategories = require('../src/services/admin/jobCategories.service');
 const errorHandler = require('../src/middleware/errorHandler');
@@ -732,6 +734,96 @@ describe('Government notices (mocked Prisma)', () => {
     await rejectsWith(govtNotices.setStatus({ admin: {}, publicId: JOB_ID, status: 'PUBLISHED' }, { prisma, audit }), 409, 'NOTICE_STATUS_UNCHANGED');
     const archived = await govtNotices.setStatus({ admin: {}, publicId: JOB_ID, status: 'ARCHIVED' }, { prisma, audit });
     assert.equal(archived.status, 'ARCHIVED');
+  });
+});
+
+// =================================================================================
+describe('Government notice push (mocked Prisma and Firebase)', () => {
+  const setup = (over = {}) => {
+    const row = { id: 5n, publicId: JOB_ID, title: 'SSC CGL 2027', organization: 'SSC', noticeType: 'ADMIT_CARD', status: 'PUBLISHED', lastDate: null, examDate: null, notifiedAt: null, ...over };
+    const sent = [];
+    const audits = [];
+    const prisma = {
+      govtJobNotice: {
+        findUnique: async () => ({ ...row }),
+        updateMany: async ({ where, data }) => {
+          if ('notifiedAt' in where && row.notifiedAt !== where.notifiedAt) return { count: 0 };
+          Object.assign(row, data);
+          return { count: 1 };
+        },
+      },
+    };
+    return { row, sent, audits, deps: { prisma, send: async (m) => sent.push(m), audit: async (a) => audits.push(a) } };
+  };
+  const announce = (deps) => govtNoticePush.announce({ admin: { adminUserId: 9 }, publicId: JOB_ID }, deps);
+
+  test('every notice type has its own title; data values are strings; long titles are shortened', () => {
+    const titles = govtValidators.NOTICE_TYPES.map((noticeType) => govtNoticePush.buildMessage({ publicId: JOB_ID, title: 'X', organization: 'SSC', noticeType }, 't').notification.title);
+    assert.equal(new Set(titles).size, govtValidators.NOTICE_TYPES.length);
+    const m = govtNoticePush.buildMessage({ publicId: JOB_ID, title: 'প'.repeat(255), organization: 'SSC', noticeType: 'RECRUITMENT', lastDate: asDate('2027-02-05') }, 'govt_jobs');
+    assert.equal(m.topic, 'govt_jobs');
+    assert.equal(Array.from(m.notification.title).length, 120);
+    assert.equal(m.notification.body, 'SSC · Last date: 5 Feb 2027');
+    assert.deepEqual(m.data, { type: 'GOVT_JOB_NOTICE', noticePublicId: JOB_ID, noticeType: 'RECRUITMENT' });
+  });
+
+  test('sends once, even for simultaneous requests', async () => {
+    const s = setup();
+    const results = await Promise.all([announce(s.deps), announce(s.deps)]);
+    assert.deepEqual(results.map((r) => r.status).sort(), ['SENT', 'SKIPPED']);
+    assert.equal((await announce(s.deps)).reason, 'ALREADY_SENT');
+    assert.equal(s.sent.length, 1);
+    assert.equal(s.audits.length, 1);
+    assert.ok(s.row.notifiedAt instanceof Date);
+  });
+
+  test('a draft is never announced', async () => {
+    const s = setup({ status: 'DRAFT' });
+    assert.equal((await announce(s.deps)).reason, 'NOT_PUBLISHED');
+    assert.equal(s.sent.length, 0);
+  });
+
+  test('a failure does not throw and can be retried', async () => {
+    const s = setup();
+    const missing = await announce({ ...s.deps, send: async () => { throw new FirebaseConfigError('INVALID', 'x'); } });
+    assert.deepEqual([missing.status, missing.reason, missing.notifiedAt], ['FAILED', 'NOT_CONFIGURED', null]);
+    const failed = await announce({ ...s.deps, send: async () => { throw new Error('network'); } });
+    assert.equal(failed.reason, 'SEND_FAILED');
+    assert.equal(s.row.notifiedAt, null);
+    assert.equal((await announce(s.deps)).status, 'SENT');
+  });
+
+  test('a slow Firebase answers PENDING; a later failure releases the notice', async () => {
+    const s = setup();
+    let fail;
+    const pending = await announce({ ...s.deps, waitMs: 5, send: () => new Promise((_, reject) => { fail = reject; }) });
+    assert.equal(pending.status, 'PENDING');
+    fail(new Error('late'));
+    await new Promise((r) => setImmediate(r));
+    assert.equal(s.row.notifiedAt, null);
+  });
+
+  test('controller: publishing announces; a draft does not; retry needs a published notice', async () => {
+    const controller = require('../src/controllers/adminJob.controller');
+    const originals = { create: govtNotices.create, adminGet: govtNotices.adminGet, announce: govtNoticePush.announce };
+    let announced = 0;
+    const res = { status() { return this; }, json(b) { this.body = b; } };
+    try {
+      govtNoticePush.announce = async () => { announced += 1; return { status: 'FAILED', reason: 'SEND_FAILED', message: 'm', notifiedAt: null }; };
+      govtNotices.create = async ({ data }) => ({ publicId: JOB_ID, status: data.status });
+      govtNotices.adminGet = async () => ({ publicId: JOB_ID, status: 'DRAFT' });
+      await controller.createNotice({ validated: { body: { status: 'DRAFT' } } }, res);
+      assert.equal(res.body.data.push, null);
+      assert.equal(announced, 0);
+      await controller.createNotice({ validated: { body: { status: 'PUBLISHED' } } }, res);
+      assert.equal(res.body.success, true, 'a failed push does not fail publishing');
+      assert.equal(res.body.data.push.status, 'FAILED');
+      assert.equal(announced, 1);
+      await rejectsWith(controller.notifyNotice({ validated: { params: { publicId: JOB_ID } } }, res), 409, 'NOTICE_NOT_PUBLISHED');
+    } finally {
+      Object.assign(govtNotices, { create: originals.create, adminGet: originals.adminGet });
+      govtNoticePush.announce = originals.announce;
+    }
   });
 });
 
