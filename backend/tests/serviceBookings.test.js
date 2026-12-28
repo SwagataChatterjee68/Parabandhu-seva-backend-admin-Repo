@@ -19,7 +19,7 @@ const { test, describe } = require('node:test');
 const dec = (v) => ({ toString: () => String(v) });
 const NOW = new Date('2026-12-16T12:00:00Z');
 const LATER = '2026-12-18T10:00:00+05:30'; // 2026-12-18T04:30:00Z
-const SETTINGS = { minLeadMinutes: 30, maxAdvanceDays: 30, cancelCutoffMinutes: 60, maxOpenRequests: 10 };
+const SETTINGS = { minLeadMinutes: 30, maxAdvanceDays: 30, cancelCutoffMinutes: 60, maxOpenRequests: 10, slotMinutes: 60 };
 
 // ---- Fixtures -------------------------------------------------------------------
 const SVC = '22222222-2222-4222-8222-000000000001'; // AC Repair (bookable)
@@ -51,7 +51,7 @@ const fixtures = () => {
       phone: `+91900000000${n}`,
       status: userStatus,
       deletedAt,
-      providerProfile: { id: BigInt(70 + n), userId: BigInt(600 + n), verificationStatus: verification },
+      providerProfile: { id: BigInt(70 + n), userId: BigInt(600 + n), verificationStatus: verification, contactPhone: n === 2 ? '+918888888882' : null },
     });
     if (role) roles.push({ userId: BigInt(600 + n), roleId: 4n, role: { roleKey: 'SERVICE_PROVIDER' } });
   };
@@ -126,14 +126,20 @@ const fixtures = () => {
 };
 
 // ---- In-memory Prisma -----------------------------------------------------------
-const isOp = (c) => c && typeof c === 'object' && !(c instanceof Date) && ('in' in c || 'gte' in c || 'lte' in c);
+const isOp = (c) => c && typeof c === 'object' && !(c instanceof Date) && ['in', 'gte', 'lte', 'gt', 'lt', 'not'].some((k) => k in c);
 const same = (a, b) => (a instanceof Date || b instanceof Date ? new Date(a).getTime() === new Date(b).getTime() : a === b);
 const match = (row, where = {}) =>
   Object.entries(where).every(([k, cond]) => {
+    if (k === 'OR') return cond.some((c) => match(row, c));
     const v = row ? row[k] : undefined;
     if (isOp(cond)) {
+      if (typeof v === 'bigint' && (('gt' in cond && !(v > cond.gt)) || ('lt' in cond && !(v < cond.lt)))) return false;
+      if (typeof v === 'bigint' && ('gt' in cond || 'lt' in cond)) return true;
       if ('in' in cond && !cond.in.some((c) => same(v, c))) return false;
       if ('gte' in cond && !(new Date(v) >= cond.gte)) return false;
+      if ('gt' in cond && !(new Date(v) > cond.gt)) return false;
+      if ('lt' in cond && !(new Date(v) < cond.lt)) return false;
+      if ('not' in cond && same(v, cond.not)) return false;
       if ('lte' in cond && !(new Date(v) <= cond.lte)) return false;
       return true;
     }
@@ -155,7 +161,8 @@ const sortRows = (rows, orderBy) => {
 const tick = () => new Promise((r) => setImmediate(r));
 
 const makeDb = (over = {}) => {
-  const data = { ...fixtures(), bookings: [], events: [], ...over };
+  const data = { ...fixtures(), bookings: [], events: [], notifications: [], payments: [], reviews: [], quotes: [], hours: [], participants: [], messages: [], ...over };
+  let clock = NOW.getTime(); // each message one second after the previous one
   const uncovered = new Set(); // listing ids whose coverage does not include the address
   const rawQueries = [];
   const lockWaiters = new Map(); // user id -> promise chain
@@ -174,6 +181,75 @@ const makeDb = (over = {}) => {
       findUnique: async ({ where }) => {
         const u = data.users.find((x) => x.providerProfile && match(x.providerProfile, where));
         return u ? u.providerProfile : null;
+      },
+      findMany: async ({ where }) =>
+        data.users.filter((x) => x.providerProfile && match(x.providerProfile, where)).map((x) => ({ ...x.providerProfile, user: { phone: x.phone, deletedAt: x.deletedAt } })),
+      update: async ({ where, data: d }) => Object.assign(data.users.find((x) => x.providerProfile?.id === where.id).providerProfile, d),
+    },
+    payment: {
+      findFirst: async ({ where }) => data.payments.find((p) => match(p, where)) || null,
+      findMany: async ({ where }) => data.payments.filter((p) => match(p, where)),
+      create: async ({ data: d }) => {
+        data.payments.push(d);
+        return d;
+      },
+    },
+    providerWorkingHour: {
+      findMany: async ({ where, orderBy }) => sortRows(data.hours.filter((h) => match(h, where)), orderBy),
+      deleteMany: async ({ where }) => (data.hours = data.hours.filter((h) => !match(h, where))),
+      createMany: async ({ data: rows }) => data.hours.push(...rows),
+    },
+    serviceQuote: {
+      findFirst: async ({ where, orderBy }) => sortRows(data.quotes.filter((q) => match(q, where)), orderBy)[0] || null,
+      create: async ({ data: d }) => {
+        const row = { id: BigInt(data.quotes.length + 1), createdAt: new Date(NOW), ...d };
+        data.quotes.push(row);
+        return { ...row };
+      },
+      updateMany: async ({ where, data: d }) => data.quotes.filter((q) => match(q, where)).forEach((q) => Object.assign(q, d)),
+    },
+    review: {
+      findUnique: async ({ where }) => data.reviews.find((r) => match(r, where)) || null,
+      create: async ({ data: d }) => {
+        const row = { id: BigInt(data.reviews.length + 1), createdAt: new Date(NOW), ...d };
+        data.reviews.push(row);
+        return row;
+      },
+      aggregate: async ({ where }) => {
+        const rows = data.reviews.filter((r) => match(r, where));
+        return { _count: { _all: rows.length }, _avg: { rating: rows.length ? rows.reduce((s, r) => s + r.rating, 0) / rows.length : null } };
+      },
+      count: async ({ where }) => data.reviews.filter((r) => match(r, where)).length,
+      findMany: async ({ where, orderBy, skip, take }) =>
+        sortRows(data.reviews.filter((r) => match(r, where)), orderBy)
+          .slice(skip, skip + take)
+          .map((r) => ({ ...r, reviewerUser: data.users.find((u) => u.id === r.reviewerUserId) })),
+    },
+    conversation: {
+      create: async ({ data: d }) => {
+        const id = BigInt(300 + data.participants.length);
+        data.participants.push(...d.conversationParticipants.create.map((p) => ({ conversationId: id, lastReadAt: null, ...p })));
+        return { id };
+      },
+    },
+    conversationParticipant: {
+      findFirst: async ({ where }) => data.participants.find((p) => match(p, where)) || null,
+      updateMany: async ({ where, data: d }) => data.participants.filter((p) => match(p, where)).forEach((p) => Object.assign(p, d)),
+    },
+    message: {
+      findFirst: async ({ where }) => data.messages.find((m) => match(m, where)) || null,
+      findMany: async ({ where, orderBy, take }) => sortRows(data.messages.filter((m) => match(m, where)), orderBy).slice(0, take),
+      count: async ({ where }) => data.messages.filter((m) => match(m, where)).length,
+      create: async ({ data: d }) => {
+        const row = { id: BigInt(data.messages.length + 1), createdAt: new Date((clock += 1000)), deletedAt: null, ...d };
+        data.messages.push(row);
+        return row;
+      },
+    },
+    notification: {
+      create: async ({ data: d }) => {
+        data.notifications.push(d);
+        return d;
       },
     },
     userRole: { findFirst: async ({ where }) => data.roles.find((r) => match(r, where)) || null },
@@ -226,6 +302,7 @@ const makeDb = (over = {}) => {
     },
   });
   const eventApi = (journal) => ({
+    findFirst: async ({ where }) => data.events.find((e) => match(e, where)) || null,
     findMany: async ({ where, orderBy }) =>
       sortRows(data.events.filter((e) => match(e, where)), orderBy).map((e) => ({ ...e })),
     create: async ({ data: d }) => {
@@ -323,6 +400,10 @@ const { signAccessToken } = require('../src/utils/tokens');
 const validators = require('../src/validators/serviceBooking.validators');
 const service = require('../src/services/serviceBooking.service');
 const rules = require('../src/services/serviceBooking.rules');
+const followUp = require('../src/services/bookingFollowUp.service');
+const quotes = require('../src/services/bookingQuote.service');
+const hours = require('../src/services/providerHours.service');
+const chat = require('../src/services/bookingChat.service');
 const errorHandler = require('../src/middleware/errorHandler');
 
 const deps = (db, over = {}) => ({ prisma: db.prisma, now: () => NOW, bookingSettings: SETTINGS, ...over });
@@ -404,7 +485,7 @@ describe('Booking creation (in-memory Prisma)', () => {
     assert.equal(booking.scheduledAt, '2026-12-18T04:30:00.000Z');
     assert.deepEqual(booking.pricing, { pricingModel: 'FIXED', listedPrice: '500.00', currency: 'INR', quotedAmount: null, finalAmount: null, note: 'Listed price at booking time.' });
     assert.deepEqual(booking.service, { publicId: SVC, name: 'AC Repair', category: { name: 'Home Appliances' }, listingTitle: 'Listing 81' });
-    assert.deepEqual(booking.provider, { publicId: pub(1), displayName: 'Provider 1' });
+    assert.deepEqual(booking.provider, { publicId: pub(1), displayName: 'Provider 1', phone: null });
     assert.equal(booking.canCancel, true);
 
     const [row] = db.data.bookings;
@@ -778,6 +859,7 @@ describe('Customer bookings and cancellation (in-memory Prisma)', () => {
     const { booking } = await book(db);
     const out = await service.getForCustomer({ userId: A, bookingId: booking.id }, deps(db));
     assert.equal(out.address.formattedAddress.startsWith('House 1, Lake Road'), true);
+    assert.equal(out.provider.phone, null);
     const text = json(out);
     for (const forbidden of ['+919000000001', 'providerId', 'customerId', 'serviceId', 'idempotency', '"listing"', 'verification']) {
       assert.equal(text.includes(forbidden), false, forbidden);
@@ -838,11 +920,12 @@ describe('Customer bookings and cancellation (in-memory Prisma)', () => {
     }
   });
 
-  test('lifecycle rules table: includes ACCEPT, REJECT, START, CANCEL (COMPLETED and DISPUTED reserved)', () => {
-    assert.deepEqual(Object.keys(rules.TRANSITIONS).sort(), ['ACCEPT', 'CANCEL', 'REJECT', 'START']);
+  test('lifecycle rules table: ACCEPT, REJECT, START, COMPLETE and the cancels (DISPUTED reserved)', () => {
+    assert.deepEqual(Object.keys(rules.TRANSITIONS).sort(), ['ACCEPT', 'ADMIN_CANCEL', 'ADMIN_COMPLETE', 'CANCEL', 'COMPLETE', 'PROVIDER_CANCEL', 'REJECT', 'START']);
     const targets = Object.values(rules.TRANSITIONS).map((t) => t.to);
     assert.equal(targets.includes('IN_PROGRESS'), true);
-    assert.equal(targets.includes('COMPLETED'), false);
+    assert.deepEqual(rules.TRANSITIONS.COMPLETE.from, ['IN_PROGRESS']);
+    assert.deepEqual(rules.TRANSITIONS.PROVIDER_CANCEL.from, ['ACCEPTED']);
     assert.equal(targets.includes('DISPUTED'), false);
   });
 
@@ -851,6 +934,366 @@ describe('Customer bookings and cancellation (in-memory Prisma)', () => {
     assert.deepEqual(rules.resolveBookingSettings({ cancelCutoffMinutes: 120 }), { ...rules.DEFAULT_BOOKING_SETTINGS, cancelCutoffMinutes: 120 });
     assert.deepEqual(rules.resolveBookingSettings({ cancelCutoffMinutes: -1 }), rules.DEFAULT_BOOKING_SETTINGS);
     assert.deepEqual(rules.resolveBookingSettings({ maxAdvanceDays: '30' }), rules.DEFAULT_BOOKING_SETTINGS);
+  });
+});
+
+// =================================================================================
+describe('Completion, provider cancellation, contact details and notifications', () => {
+  const notes = (db) => db.data.notifications.map((n) => [n.userId, n.notificationType]);
+
+  test('final amount: free service is 0, other models need more than 0', async () => {
+    const db = makeDb();
+    const run = async (n, finalAmount) => {
+      const { booking } = await book(db, { providerPublicId: pub(n) });
+      const args = { userId: provider(n), bookingId: booking.id };
+      await service.accept(args, deps(db));
+      await service.start(args, deps(db));
+      return { args, result: service.complete({ ...args, finalAmount }, deps(db)) };
+    };
+    assert.equal((await (await run(7)).result).pricing.finalAmount, '0.00');
+    const zero = await run(1, '0.00');
+    await rejectsWith(zero.result, 400, 'INVALID_FINAL_AMOUNT');
+    assert.equal(db.data.bookings.at(-1).status, 'IN_PROGRESS', 'a refused amount changes nothing');
+    assert.equal((await service.complete({ ...zero.args, finalAmount: '1200.00' }, deps(db))).pricing.finalAmount, '1200.00');
+    const paidFree = await run(2, null);
+    await rejectsWith(paidFree.result, 400, 'INVALID_FINAL_AMOUNT');
+  });
+
+  test('provider cancels an accepted booking, also after approval was withdrawn', async () => {
+    const db = makeDb();
+    const { booking } = await book(db);
+    const args = { userId: provider(1), bookingId: booking.id, reason: 'Vehicle broke down' };
+    await rejectsWith(service.cancelByProvider(args, deps(db)), 409, 'INVALID_BOOKING_TRANSITION'); // still REQUESTED: use reject
+    assert.equal((await service.accept(args, deps(db))).canCancel, true);
+    db.data.users.find((u) => u.id === provider(1)).providerProfile.verificationStatus = 'SUSPENDED';
+    const out = await service.cancelByProvider(args, deps(db));
+    assert.deepEqual([out.status, out.cancelledBy, out.statusReason, out.address, out.customer.phone], ['CANCELLED', 'PROVIDER', 'Vehicle broke down', null, undefined]);
+    const ev = db.data.events.at(-1);
+    assert.deepEqual([ev.eventType, ev.fromStatus, ev.toStatus, ev.actorRole], ['BOOKING_CANCELLED', 'ACCEPTED', 'CANCELLED', 'SERVICE_PROVIDER']);
+    const seen = await service.getForCustomer({ userId: A, bookingId: booking.id }, deps(db));
+    assert.deepEqual([seen.cancelledBy, seen.provider.phone], ['PROVIDER', null]);
+  });
+
+  test('customer sees the provider phone only once accepted (profile phone first, else account phone)', async () => {
+    const db = makeDb();
+    const one = (await book(db)).booking;
+    const two = (await book(db, { providerPublicId: pub(2) })).booking;
+    const phones = async () => {
+      const { items } = await service.listForCustomer({ userId: A, query: { page: 1, pageSize: 20 } }, deps(db));
+      return [one, two].map((b) => items.find((i) => i.id === b.id).provider.phone);
+    };
+    assert.deepEqual(await phones(), [null, null]);
+    await service.accept({ userId: provider(1), bookingId: one.id }, deps(db));
+    assert.deepEqual(await phones(), ['+919000000001', null]);
+    await service.accept({ userId: provider(2), bookingId: two.id }, deps(db));
+    assert.deepEqual(await phones(), ['+919000000001', '+918888888882']);
+    db.data.users.find((u) => u.id === provider(1)).deletedAt = NOW;
+    assert.deepEqual(await phones(), [null, '+918888888882']);
+  });
+
+  test('every step notifies the other side once, in the app and by push', async () => {
+    const db = makeDb();
+    const pushes = [];
+    const d = deps(db, { pushToUser: (m) => pushes.push(m) });
+    const make = (over = {}) => service.create({ userId: A, publicId: SVC, data: body({ idempotencyKey: 'notify-0001', ...over }) }, d);
+    const { booking } = await make();
+    await make(); // replay: no second notification
+    const args = { userId: provider(1), bookingId: booking.id };
+    await service.accept(args, d);
+    await service.start(args, d);
+    await service.updateProgress({ ...args, note: 'Half done' }, d); // no notification
+    await service.complete({ ...args, finalAmount: '650.00' }, d);
+    assert.deepEqual(notes(db), [
+      [provider(1), 'BOOKING_REQUESTED'],
+      [A, 'BOOKING_ACCEPTED'],
+      [A, 'BOOKING_STARTED'],
+      [A, 'BOOKING_COMPLETED'],
+    ]);
+    assert.match(db.data.notifications[0].body, /^AC Repair on 18 Dec, 10:00/);
+    assert.match(db.data.notifications.at(-1).body, /cash: INR 650\.00/);
+    assert.deepEqual(pushes.map((p) => [p.userId, p.data.type, p.channelId]), notes(db).map(([u, t]) => [u, t, 'bookings']));
+    assert.equal(/Lake Road|\+91|Asha/.test(json(pushes.map((p) => [p.title, p.body, p.data]))), false, 'no personal details');
+
+    db.data.notifications.length = 0;
+    const second = (await make({ idempotencyKey: 'notify-0002', scheduledAt: '2026-12-19T10:00:00+05:30' })).booking;
+    await service.cancel({ userId: A, bookingId: second.id }, d);
+    await service.cancel({ userId: A, bookingId: second.id }, d);
+    const third = (await make({ idempotencyKey: 'notify-0003', scheduledAt: '2026-12-20T10:00:00+05:30' })).booking;
+    await service.reject({ userId: provider(1), bookingId: third.id, reason: 'Busy' }, d);
+    assert.deepEqual(notes(db), [
+      [provider(1), 'BOOKING_REQUESTED'],
+      [provider(1), 'BOOKING_CANCELLED_BY_CUSTOMER'],
+      [provider(1), 'BOOKING_REQUESTED'],
+      [A, 'BOOKING_REJECTED'],
+    ]);
+  });
+
+  test('a notification failure never breaks the booking', async () => {
+    const db = makeDb();
+    db.prisma.notification = { create: async () => Promise.reject(new Error('down')) };
+    const throwing = () => {
+      throw new Error('push down');
+    };
+    const { created } = await service.create({ userId: A, publicId: SVC, data: body() }, deps(db, { pushToUser: throwing }));
+    assert.equal(created, true);
+  });
+});
+
+// =================================================================================
+describe('Time slots, rescheduling, cash, reviews and complaints', () => {
+  const HOUR = 60 * 60 * 1000;
+  const at = (iso) => ({ scheduledAt: iso });
+  const finish = async (db, { n = 1, over = {}, user = A, finalAmount = '500.00' } = {}) => {
+    const { booking } = await book(db, { providerPublicId: pub(n), ...over }, user);
+    const args = { userId: provider(n), bookingId: booking.id };
+    await service.accept(args, deps(db));
+    await service.start(args, deps(db));
+    await service.complete({ ...args, finalAmount }, deps(db));
+    return { id: booking.id, asProviderUser: args, asCustomer: { userId: user, bookingId: booking.id } };
+  };
+
+  test('one provider cannot have two accepted bookings within the slot (default 60 minutes)', async () => {
+    const db = makeDb();
+    const first = (await book(db, at('2026-12-18T10:00:00+05:30'))).booking;
+    const second = (await book(db, { ...at('2026-12-18T10:30:00+05:30'), addressId: '3' }, B)).booking;
+    const results = await Promise.allSettled([first, second].map((b) => service.accept({ userId: provider(1), bookingId: b.id }, deps(db))));
+    assert.deepEqual(results.map((r) => r.status).sort(), ['fulfilled', 'rejected']);
+    assert.equal(results.find((r) => r.status === 'rejected').reason.errorCode, 'SLOT_UNAVAILABLE');
+    await rejectsWith(book(db, at('2026-12-18T10:45:00+05:30')), 409, 'SLOT_UNAVAILABLE');
+    await book(db, at('2026-12-18T12:00:00+05:30')); // far enough
+    await book(db, { ...at('2026-12-18T10:15:00+05:30'), providerPublicId: pub(2) }); // another provider
+    await service.create({ userId: A, publicId: SVC, data: body(at('2026-12-18T10:46:00+05:30')) }, deps(db, { bookingSettings: { ...SETTINGS, slotMinutes: 0 } }));
+  });
+
+  test('reschedule: back to REQUESTED, provider told; provider cannot accept a time not seen', async () => {
+    const db = makeDb();
+    const { booking } = await book(db);
+    const args = { userId: provider(1), bookingId: booking.id };
+    await service.accept(args, deps(db));
+    const newTime = new Date('2026-12-19T09:00:00Z');
+    const moved = await service.reschedule({ userId: A, bookingId: booking.id, scheduledAt: newTime }, deps(db));
+    assert.deepEqual([moved.status, moved.scheduledAt, moved.respondedAt, moved.provider.phone], ['REQUESTED', newTime.toISOString(), null, null]);
+    const ev = db.data.events.at(-1);
+    assert.deepEqual([ev.eventType, ev.fromStatus, ev.toStatus, JSON.parse(ev.metadata).previousScheduledAt], ['BOOKING_RESCHEDULED', 'ACCEPTED', 'REQUESTED', new Date(LATER).toISOString()]);
+    assert.deepEqual([db.data.notifications.at(-1).userId, db.data.notifications.at(-1).notificationType], [provider(1), 'BOOKING_RESCHEDULED']);
+    await rejectsWith(service.accept({ ...args, seenScheduledAt: new Date(LATER) }, deps(db)), 409, 'BOOKING_STATUS_CHANGED');
+    assert.equal((await service.accept({ ...args, seenScheduledAt: newTime }, deps(db))).status, 'ACCEPTED');
+
+    const move = (iso, over) => service.reschedule({ userId: A, bookingId: booking.id, scheduledAt: new Date(iso) }, deps(db, over));
+    await rejectsWith(move(newTime), 400, 'SAME_BOOKING_TIME');
+    await rejectsWith(move('2026-12-16T12:05:00Z'), 400, 'BOOKING_TIME_TOO_SOON');
+    await rejectsWith(move('2026-12-20T09:00:00Z', { now: () => new Date(newTime.getTime() - 30 * 60 * 1000) }), 409, 'CANCELLATION_WINDOW_CLOSED');
+    await service.start(args, deps(db));
+    await rejectsWith(move('2026-12-20T09:00:00Z'), 409, 'INVALID_BOOKING_TRANSITION');
+  });
+
+  test('working hours: saved as a whole week, checked in India time, free times listed', async () => {
+    const db = makeDb();
+    const parse = (days) => validators.workingHoursBody.parse({ days }).days;
+    const me = { userId: provider(1) };
+    assert.deepEqual(await hours.getOwn(me, deps(db)), { timeZone: 'Asia/Kolkata', anyTime: true, days: [] });
+    const week = [{ weekday: 5, start: '09:00', end: '13:00' }]; // Fridays only; 2026-12-18 is a Friday
+    assert.deepEqual((await hours.replaceOwn({ ...me, days: parse(week) }, deps(db))).days, week);
+    const friday = (t) => ({ scheduledAt: `2026-12-18T${t}:00+05:30` });
+    await rejectsWith(book(db, friday('08:59')), 409, 'OUTSIDE_WORKING_HOURS');
+    await rejectsWith(book(db, friday('13:00')), 409, 'OUTSIDE_WORKING_HOURS');
+    await rejectsWith(book(db, { scheduledAt: '2026-12-19T10:00:00+05:30' }), 409, 'OUTSIDE_WORKING_HOURS'); // day off
+    const { booking } = await book(db, friday('10:00'));
+    await rejectsWith(service.reschedule({ userId: A, bookingId: booking.id, scheduledAt: new Date('2026-12-18T20:00:00+05:30') }, deps(db)), 409, 'OUTSIDE_WORKING_HOURS');
+
+    const times = async (date, over) => (await hours.availableTimes({ publicId: pub(1), date }, deps(db, over))).times.map((t) => new Date(t).getUTCHours() * 60 + new Date(t).getUTCMinutes() + 330);
+    assert.deepEqual(await times('2026-12-18'), [540, 600, 660, 720]); // a request alone blocks nothing
+    await service.accept({ ...me, bookingId: booking.id }, deps(db));
+    assert.deepEqual(await times('2026-12-18'), [540, 660, 720]);
+    assert.deepEqual(await times('2026-12-18', { now: () => new Date('2026-12-18T10:45:00+05:30') }), [720]);
+    assert.deepEqual(await hours.availableTimes({ publicId: pub(1), date: '2026-12-19' }, deps(db)), { date: '2026-12-19', dayOff: true, times: [] });
+
+    assert.equal((await hours.replaceOwn({ ...me, days: [] }, deps(db))).anyTime, true);
+    assert.equal(db.data.hours.length, 0);
+    for (const bad of [[{ weekday: 7, start: '09:00', end: '10:00' }], [{ weekday: 1, start: '10:00', end: '10:00' }], [{ weekday: 1, start: '9:00', end: '10:00' }], [week[0], week[0]]]) {
+      assert.throws(() => parse(bad));
+    }
+  });
+
+  test('quote: offered, refused, offered again, accepted; caps the final amount', async () => {
+    const db = makeDb();
+    const { booking } = await book(db, { providerPublicId: pub(6) });
+    const p = { userId: provider(6), bookingId: booking.id };
+    const c = { userId: A, bookingId: booking.id };
+    await rejectsWith(quotes.sendQuote({ ...p, amount: '900.00' }, deps(db)), 409, 'INVALID_BOOKING_TRANSITION'); // not accepted yet
+    assert.equal((await service.accept(p, deps(db))).canSendQuote, true);
+    const first = (await quotes.sendQuote({ ...p, amount: '900.00', details: 'New pipe' }, deps(db))).quote;
+    const second = (await quotes.sendQuote({ ...p, amount: '800.00' }, deps(db))).quote;
+    await rejectsWith(quotes.decideQuote({ ...c, quoteId: first.id, decision: 'ACCEPT' }, deps(db)), 409, 'QUOTE_NOT_OPEN');
+    await rejectsWith(quotes.decideQuote({ ...c, userId: B, quoteId: second.id, decision: 'ACCEPT' }, deps(db)), 404, 'BOOKING_NOT_FOUND');
+    const refused = await quotes.decideQuote({ ...c, quoteId: second.id, decision: 'REJECT' }, deps(db));
+    assert.deepEqual([refused.quote.status, refused.pricing.quotedAmount, refused.canDecideQuote], ['REJECTED', null, false]);
+    assert.equal((await service.start(p, deps(db))).canComplete, false);
+    await rejectsWith(service.complete({ ...p, finalAmount: '700.00' }, deps(db)), 409, 'QUOTE_NOT_ACCEPTED');
+
+    const third = (await quotes.sendQuote({ ...p, amount: '700.00' }, deps(db))).quote;
+    assert.equal((await service.getForCustomer(c, deps(db))).canDecideQuote, true);
+    const ok = await quotes.decideQuote({ ...c, quoteId: third.id, decision: 'ACCEPT' }, deps(db));
+    assert.equal(ok.pricing.quotedAmount, '700.00');
+    await rejectsWith(service.complete({ ...p, finalAmount: '701.00' }, deps(db)), 400, 'INVALID_FINAL_AMOUNT');
+    assert.equal((await service.complete({ ...p, finalAmount: null }, deps(db))).pricing.finalAmount, '700.00');
+    assert.deepEqual(db.data.quotes.map((q) => q.status), ['WITHDRAWN', 'REJECTED', 'ACCEPTED']);
+    assert.deepEqual(db.data.notifications.filter((n) => n.notificationType.includes('QUOTE')).map((n) => n.userId), [A, A, provider(6), A, provider(6)]);
+    assert.match(db.data.notifications.find((n) => n.notificationType === 'BOOKING_QUOTE_SENT').body, /INR 900\.00/);
+
+    const fixed = (await book(db)).booking;
+    await service.accept({ userId: provider(1), bookingId: fixed.id }, deps(db));
+    await rejectsWith(quotes.sendQuote({ userId: provider(1), bookingId: fixed.id, amount: '1.00' }, deps(db)), 409, 'NOT_QUOTE_BOOKING');
+  });
+
+  test('cash: pending after completion, recorded once, customer told', async () => {
+    const db = makeDb();
+    const b = await finish(db);
+    const before = await service.getForCustomer(b.asCustomer, deps(db));
+    assert.deepEqual(before.payment, { method: 'CASH', status: 'PENDING', amount: '500.00', paidAt: null });
+    const first = await followUp.markCashReceived(b.asProviderUser, deps(db));
+    assert.deepEqual([first.alreadyReceived, first.booking.payment.status, first.booking.canMarkCashReceived], [false, 'PAID', false]);
+    assert.equal((await followUp.markCashReceived(b.asProviderUser, deps(db))).alreadyReceived, true);
+    assert.equal(db.data.payments.length, 1);
+    const p = db.data.payments[0];
+    assert.deepEqual([p.purpose, p.gateway, p.status, p.referenceId, p.userId, p.amount], ['SERVICE_BOOKING', 'CASH', 'SUCCESS', BigInt(b.id), A, '500.00']);
+    assert.ok(p.paymentCode.length <= 40);
+    assert.equal(db.data.notifications.filter((n) => n.notificationType === 'BOOKING_CASH_RECEIVED').length, 1);
+    const { items } = await service.listForCustomer({ userId: A, query: { page: 1, pageSize: 20 } }, deps(db));
+    assert.equal(items[0].payment.status, 'PAID');
+
+    const free = await finish(db, { n: 7, finalAmount: null });
+    assert.equal((await service.getForCustomer(free.asCustomer, deps(db))).payment, null);
+    await rejectsWith(followUp.markCashReceived(free.asProviderUser, deps(db)), 409, 'NOTHING_TO_PAY');
+    const open = (await book(db, { providerPublicId: pub(2) })).booking;
+    await rejectsWith(followUp.markCashReceived({ userId: provider(2), bookingId: open.id }, deps(db)), 409, 'INVALID_BOOKING_TRANSITION');
+  });
+
+  test('review: once per completed booking, updates the provider rating, listed with first name only', async () => {
+    const db = makeDb();
+    const one = await finish(db);
+    const two = await finish(db, { user: B, over: { addressId: '3', scheduledAt: '2026-12-19T10:00:00+05:30' } });
+    assert.equal((await service.getForCustomer(one.asCustomer, deps(db))).canReview, true);
+    const out = await followUp.createReview({ ...one.asCustomer, rating: 5, comment: 'Very good' }, deps(db));
+    assert.deepEqual([out.canReview, out.review.rating, out.review.comment], [false, 5, 'Very good']);
+    await rejectsWith(followUp.createReview({ ...one.asCustomer, rating: 1 }, deps(db)), 409, 'REVIEW_EXISTS');
+    await followUp.createReview({ ...two.asCustomer, rating: 4 }, deps(db));
+    const profile = db.data.users.find((u) => u.id === provider(1)).providerProfile;
+    assert.deepEqual([profile.averageRating, profile.ratingCount], ['4.50', 2]);
+    assert.equal((await service.getForProvider(one.asProviderUser, deps(db))).review.rating, 5);
+
+    db.data.users.find((u) => u.id === B).deletedAt = NOW;
+    const list = await followUp.listProviderReviews({ publicId: pub(1) }, deps(db));
+    assert.deepEqual(list.items.map((r) => [r.rating, r.reviewerName]), [[4, null], [5, 'Asha']]);
+    assert.deepEqual(list.summary, { average: 4.5, count: 2 });
+    assert.equal(json(list).includes('Roy'), false);
+    await rejectsWith(followUp.listProviderReviews({ publicId: pub(3) }, deps(db)), 404, 'PROVIDER_NOT_FOUND'); // not approved
+    const open = (await book(db, { providerPublicId: pub(2) })).booking;
+    await rejectsWith(followUp.createReview({ userId: A, bookingId: open.id, rating: 5 }, deps(db)), 409, 'INVALID_BOOKING_TRANSITION');
+  });
+
+  test('complaint: within 72 hours, once; no review while it is open', async () => {
+    const db = makeDb();
+    const b = await finish(db);
+    const reason = 'The AC stopped again';
+    const late = () => new Date(NOW.getTime() + 72 * HOUR + 1);
+    assert.equal((await service.getForCustomer(b.asCustomer, deps(db, { now: late }))).canDispute, false);
+    await rejectsWith(followUp.openDispute({ ...b.asCustomer, reason }, deps(db, { now: late })), 409, 'DISPUTE_NOT_ALLOWED');
+    const out = await followUp.openDispute({ ...b.asCustomer, reason }, deps(db));
+    assert.deepEqual([out.status, out.statusReason, out.canDispute, out.canReview], ['DISPUTED', reason, false, false]);
+    assert.equal(db.data.notifications.at(-1).notificationType, 'BOOKING_DISPUTED');
+    await rejectsWith(followUp.createReview({ ...b.asCustomer, rating: 1 }, deps(db)), 409, 'INVALID_BOOKING_TRANSITION');
+    db.data.bookings[0].status = 'COMPLETED'; // settled by an admin
+    await rejectsWith(followUp.openDispute({ ...b.asCustomer, reason }, deps(db)), 409, 'DISPUTE_NOT_ALLOWED');
+  });
+});
+
+// =================================================================================
+describe('Booking chat', () => {
+  const setup = async () => {
+    const db = makeDb();
+    const { booking } = await book(db);
+    const pushes = [];
+    const d = deps(db, { pushToUser: (m) => pushes.push(m) });
+    const C = { userId: A, bookingId: booking.id, side: 'CUSTOMER' };
+    const P = { userId: provider(1), bookingId: booking.id, side: 'PROVIDER' };
+    return { db, d, pushes, C, P };
+  };
+
+  test('closed until accepted, only for the two sides, read-only after cancellation', async () => {
+    const { db, d, C, P } = await setup();
+    assert.deepEqual(await chat.list(C, d), { items: [], hasMore: false, canSend: false, unreadCount: 0, otherLastReadAt: null });
+    await rejectsWith(chat.send({ ...C, body: 'Hi' }, d), 409, 'CHAT_CLOSED');
+    await service.accept(P, d);
+    await chat.send({ ...C, body: 'Which floor?' }, d);
+    for (const stranger of [{ ...C, userId: B }, { ...P, userId: provider(2) }, { ...C, userId: provider(1) }]) {
+      await rejectsWith(chat.list(stranger, d), 404, 'BOOKING_NOT_FOUND');
+      await rejectsWith(chat.send({ ...stranger, body: 'x' }, d), 404, 'BOOKING_NOT_FOUND');
+      await rejectsWith(chat.markRead({ ...stranger, messageId: 1 }, d), 404, 'BOOKING_NOT_FOUND');
+    }
+    await service.cancelByProvider({ ...P, reason: 'Ill' }, d);
+    const after = await chat.list(C, d);
+    assert.deepEqual([after.canSend, after.items.length], [false, 1]);
+    await rejectsWith(chat.send({ ...P, body: 'Sorry' }, d), 409, 'CHAT_CLOSED');
+    assert.equal(db.data.messages.length, 1);
+  });
+
+  test('unread counts, read marks and cursors', async () => {
+    const { d, C, P } = await setup();
+    await service.accept(P, d);
+    for (const [who, text] of [[C, 'one'], [C, 'two'], [P, 'three'], [C, 'four']]) await chat.send({ ...who, body: text }, d);
+    const seen = await chat.list(P, d);
+    assert.deepEqual(seen.items.map((m) => [m.id, m.isMine, m.body]), [[1, false, 'one'], [2, false, 'two'], [3, true, 'three'], [4, false, 'four']]);
+    assert.equal(seen.unreadCount, 3);
+    assert.equal((await service.getForProvider(P, d)).unreadMessages, 3);
+    assert.equal((await service.getForCustomer(C, d)).unreadMessages, 1);
+    assert.deepEqual(await chat.markRead({ ...P, messageId: 2 }, d), { unreadCount: 1 });
+    assert.deepEqual(await chat.markRead({ ...P, messageId: 1 }, d), { unreadCount: 1 }, 'never moves back');
+    assert.equal((await chat.list(C, d)).otherLastReadAt, seen.items[1].createdAt);
+    await rejectsWith(chat.markRead({ ...P, messageId: 99 }, d), 404, 'MESSAGE_NOT_FOUND');
+    const ids = async (q) => { const r = await chat.list({ ...C, ...q }, d); return [r.items.map((m) => m.id), r.hasMore]; };
+    assert.deepEqual(await ids({ limit: 2 }), [[3, 4], true]);
+    assert.deepEqual(await ids({ limit: 2, beforeId: 3 }), [[1, 2], false]);
+    assert.deepEqual(await ids({ limit: 2, afterId: 1 }), [[2, 3], true]);
+    assert.deepEqual(await ids({ afterId: 4 }), [[], false]);
+  });
+
+  test('two first messages at once make one chat; push has no text; history does not show the chat', async () => {
+    const { db, d, pushes, C, P } = await setup();
+    await service.accept(P, d);
+    pushes.length = 0;
+    const saved = db.data.notifications.length;
+    await Promise.all([chat.send({ ...C, body: 'My secret address' }, d), chat.send({ ...P, body: 'On my way' }, d)]);
+    assert.equal(db.data.participants.length, 2);
+    assert.equal(db.data.events.filter((e) => e.eventType === 'BOOKING_CHAT_STARTED').length, 1);
+    assert.deepEqual(pushes.map((p) => [p.userId, p.data.type, p.data.recipient]).sort(), [[A, 'BOOKING_MESSAGE', 'CUSTOMER'], [provider(1), 'BOOKING_MESSAGE', 'PROVIDER']].sort());
+    assert.doesNotMatch(json(pushes), /secret|On my way/);
+    assert.equal(db.data.notifications.length, saved, 'no in-app notification per message');
+    for (const view of [await service.getForCustomer(C, d), await service.getForProvider(P, d)]) {
+      assert.equal(view.canChat, true);
+      assert.equal(view.events.some((e) => e.eventType === 'BOOKING_CHAT_STARTED'), false);
+    }
+  });
+
+  test('open for 72 hours after completion; a deleted sender leaves an empty message', async () => {
+    const { db, d, C, P } = await setup();
+    await service.accept(P, d);
+    await service.start(P, d);
+    await service.complete({ ...P, finalAmount: '500.00' }, d);
+    await chat.send({ ...C, body: 'Thanks' }, d);
+    const at = (h) => ({ ...d, now: () => new Date(NOW.getTime() + h * 3600 * 1000) });
+    assert.equal((await chat.list(C, at(72))).canSend, true);
+    await rejectsWith(chat.send({ ...C, body: 'Late' }, at(73)), 409, 'CHAT_CLOSED');
+    Object.assign(db.data.messages[0], { body: null, deletedAt: NOW });
+    assert.equal((await chat.list(P, d)).items[0].body, null);
+  });
+
+  test('validators', () => {
+    const { sendMessageBody: s, messageListQuery: q } = validators;
+    assert.equal(s.parse({ body: '  hi ' }).body, 'hi');
+    for (const bad of [{}, { body: '  ' }, { body: 'x'.repeat(1001) }, { body: 'x', senderId: 5 }]) assert.equal(s.safeParse(bad).success, false);
+    assert.equal(q.parse({}).limit, 50);
+    for (const bad of [{ limit: '101' }, { afterId: '1', beforeId: '9' }, { afterId: 'x' }]) assert.equal(q.safeParse(bad).success, false);
   });
 });
 
@@ -907,6 +1350,22 @@ describe('HTTP routes (stubbed login, in-memory Prisma)', () => {
     ['POST', '/api/provider/bookings/1/reject', {}],
     ['POST', '/api/provider/bookings/1/start', {}],
     ['POST', '/api/provider/bookings/1/progress', { note: 'Arrived' }],
+    ['POST', '/api/provider/bookings/1/complete', { finalAmount: 500 }],
+    ['POST', '/api/provider/bookings/1/cancel', { reason: 'Ill' }],
+    ['POST', '/api/provider/bookings/1/cash-received', {}],
+    ['GET', '/api/provider/cash-summary'],
+    ['GET', '/api/provider/working-hours'],
+    ['PUT', '/api/provider/working-hours', { days: [] }],
+    ['POST', '/api/provider/bookings/1/quote', { amount: 700 }],
+    ['POST', '/api/customer/bookings/1/quote-decision', { quoteId: 1, decision: 'ACCEPT' }],
+    ['POST', '/api/customer/bookings/1/reschedule', { scheduledAt: soon() }],
+    ['POST', '/api/customer/bookings/1/review', { rating: 5 }],
+    ['POST', '/api/customer/bookings/1/dispute', { reason: 'The leak is still there' }],
+    ...['customer', 'provider'].flatMap((side) => [
+      ['GET', `/api/${side}/bookings/1/messages`],
+      ['POST', `/api/${side}/bookings/1/messages`, { body: 'Hello' }],
+      ['POST', `/api/${side}/bookings/1/messages/read`, { messageId: 1 }],
+    ]),
   ];
 
   test('every booking route rejects missing, admin and forged tokens (401)', async () => {
@@ -997,6 +1456,12 @@ describe('HTTP routes (stubbed login, in-memory Prisma)', () => {
         ['POST', `/api/provider/bookings/${id}/reject`, asProvider(2), {}],
         ['POST', `/api/provider/bookings/${id}/start`, asProvider(2), {}],
         ['POST', `/api/provider/bookings/${id}/progress`, asProvider(2), { note: 'x' }],
+        ['POST', `/api/provider/bookings/${id}/complete`, asProvider(2), { finalAmount: 1 }],
+        ['POST', `/api/provider/bookings/${id}/cancel`, asProvider(2), { reason: 'x' }],
+        ['POST', `/api/provider/bookings/${id}/cash-received`, asProvider(2), {}],
+        ['POST', `/api/customer/bookings/${id}/reschedule`, as(B), { scheduledAt: new Date(Date.now() + 3 * 86400000).toISOString() }],
+        ['POST', `/api/customer/bookings/${id}/review`, as(B), { rating: 1 }],
+        ['POST', `/api/customer/bookings/${id}/dispute`, as(B), { reason: 'Not my booking' }],
       ]) {
         const res = await call(server, method, path, { body: b, headers });
         assert.equal(res.status, 404, `${method} ${path}`);
@@ -1029,6 +1494,19 @@ describe('HTTP routes (stubbed login, in-memory Prisma)', () => {
         ['POST', '/api/provider/bookings/1/reject', { reason: 5 }, asProvider(1)],
         ['POST', '/api/provider/bookings/1/progress', {}, asProvider(1)],
         ['POST', '/api/provider/bookings/1/progress', { note: '   ' }, asProvider(1)],
+        ['POST', '/api/provider/bookings/1/complete', { finalAmount: -1 }, asProvider(1)],
+        ['POST', '/api/provider/bookings/1/complete', { finalAmount: '10.555' }, asProvider(1)],
+        ['POST', '/api/provider/bookings/1/complete', { finalAmount: 10, status: 'PAID' }, asProvider(1)],
+        ['POST', '/api/provider/bookings/1/cancel', {}, asProvider(1)],
+        ['POST', '/api/customer/bookings/1/review', { rating: 6 }, as(A)],
+        ['POST', '/api/provider/bookings/1/quote', { amount: 0 }, asProvider(1)],
+        ['POST', '/api/provider/bookings/1/quote', {}, asProvider(1)],
+        ['POST', '/api/customer/bookings/1/quote-decision', { quoteId: 1, decision: 'YES' }, as(A)],
+        ['POST', '/api/customer/bookings/1/review', { rating: 4.5 }, as(A)],
+        ['POST', '/api/customer/bookings/1/dispute', { reason: 'bad' }, as(A)],
+        ['POST', '/api/customer/bookings/1/reschedule', {}, as(A)],
+        ['GET', '/api/providers/abc/reviews', undefined, as(A)],
+        ['POST', '/api/provider/bookings/1/cancel', { reason: ' ' }, asProvider(1)],
       ]) {
         const res = await call(server, method, path, { body: b, headers });
         assert.equal(res.status, 400, `${method} ${path}`);
@@ -1056,7 +1534,7 @@ describe('HTTP routes (stubbed login, in-memory Prisma)', () => {
     );
   });
 
-  test('Phase 6.13 execution lifecycle: accept -> start -> progress + no premature complete + concurrency', async () => {
+  test('Phase 6.13 execution lifecycle: accept -> start -> progress -> complete + concurrency', async () => {
     currentDb = makeDb();
     await withServer(async (server) => {
       const created = await call(server, 'POST', `/api/services/${SVC}/bookings`, { body: createBody(), headers: as(A) });
@@ -1076,11 +1554,15 @@ describe('HTTP routes (stubbed login, in-memory Prisma)', () => {
       assert.equal((await call(server, 'POST', `/api/provider/bookings/${id}/accept`, { body: {}, headers: asProvider(1) })).status, 200);
       assert.equal((await call(server, 'POST', `/api/provider/bookings/${id}/progress`, { body: { note: 'Too early' }, headers: asProvider(1) })).status, 409);
 
+      // Not started yet: cannot be completed
+      assert.equal((await call(server, 'POST', `/api/provider/bookings/${id}/complete`, { body: { finalAmount: 500 }, headers: asProvider(1) })).status, 409);
+
       const started = await call(server, 'POST', `/api/provider/bookings/${id}/start`, { body: {}, headers: asProvider(1) });
       assert.equal(started.status, 200);
       assert.equal(started.json.data.booking.status, 'IN_PROGRESS');
       assert.equal(started.json.data.booking.canUpdateProgress, true);
-      assert.equal(started.json.data.booking.canComplete, undefined);
+      assert.equal(started.json.data.booking.canComplete, true);
+      assert.equal(started.json.data.booking.canCancel, false);
 
       // Customer cannot cancel once IN_PROGRESS
       assert.equal((await call(server, 'POST', `/api/customer/bookings/${id}/cancel`, { body: {}, headers: as(A) })).status, 409);
@@ -1089,21 +1571,27 @@ describe('HTTP routes (stubbed login, in-memory Prisma)', () => {
       assert.equal(prog.status, 200);
       assert.equal(prog.json.data.booking.statusReason, 'Replaced capacitor');
 
-      // Provider cannot complete a booking prematurely (no /complete route; requires proof, final price, payment & OTP)
-      const premature = await call(server, 'POST', `/api/provider/bookings/${id}/complete`, { body: {}, headers: asProvider(1) });
-      assert.equal(premature.status, 404);
-      assert.equal(service.complete, undefined);
+      // Work has started: the provider can no longer cancel; completing needs an amount.
+      assert.equal((await call(server, 'POST', `/api/provider/bookings/${id}/cancel`, { body: { reason: 'x' }, headers: asProvider(1) })).status, 409);
+      const noAmount = await call(server, 'POST', `/api/provider/bookings/${id}/complete`, { body: {}, headers: asProvider(1) });
+      assert.deepEqual([noAmount.status, noAmount.json.code], [400, 'INVALID_FINAL_AMOUNT']);
+      const done = await call(server, 'POST', `/api/provider/bookings/${id}/complete`, { body: { finalAmount: 650.5, note: 'Gas refilled' }, headers: asProvider(1) });
+      assert.equal(done.status, 200, json(done.json));
+      assert.deepEqual([done.json.data.booking.status, done.json.data.booking.pricing.finalAmount], ['COMPLETED', '650.50']);
+      const twice = await call(server, 'POST', `/api/provider/bookings/${id}/complete`, { body: { finalAmount: 900 }, headers: asProvider(1) });
+      assert.equal(twice.status, 409);
+      assert.equal(currentDb.data.bookings[0].finalAmount, '650.50');
 
       // Customer and provider details return sanitized event history
       const custDetail = await call(server, 'GET', `/api/customer/bookings/${id}`, { headers: as(A) });
       const provDetail = await call(server, 'GET', `/api/provider/bookings/${id}`, { headers: asProvider(1) });
       assert.deepEqual(
         custDetail.json.data.booking.events.map((e) => e.eventType),
-        ['BOOKING_CREATED', 'BOOKING_ACCEPTED', 'BOOKING_STARTED', 'BOOKING_PROGRESS_UPDATED']
+        ['BOOKING_CREATED', 'BOOKING_ACCEPTED', 'BOOKING_STARTED', 'BOOKING_PROGRESS_UPDATED', 'BOOKING_COMPLETED']
       );
       assert.deepEqual(
         provDetail.json.data.booking.events.map((e) => e.eventType),
-        ['BOOKING_CREATED', 'BOOKING_ACCEPTED', 'BOOKING_STARTED', 'BOOKING_PROGRESS_UPDATED']
+        ['BOOKING_CREATED', 'BOOKING_ACCEPTED', 'BOOKING_STARTED', 'BOOKING_PROGRESS_UPDATED', 'BOOKING_COMPLETED']
       );
       assert.equal(JSON.stringify(custDetail.json.data.booking.events).includes('actorUserId'), false);
     });

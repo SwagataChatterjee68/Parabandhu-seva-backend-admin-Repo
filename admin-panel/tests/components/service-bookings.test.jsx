@@ -11,6 +11,8 @@ import { BookingTimeline, ServiceBookingDetailView } from "@/features/service-bo
 import {
   BOOKING_STATUS_LABELS,
   actorLabel,
+  bookingActionsFor,
+  checkFinalAmount,
   formatBookingPrice,
   isDateRangeInvalid,
   mapLink,
@@ -219,7 +221,6 @@ describe("Service booking details", () => {
 
     expect(await screen.findByRole("heading", { name: "Booking PBS-CCCC-DDDD-02" })).toBeInTheDocument();
     expect(backend.calls.detail).toEqual(["2"]);
-    expect(screen.getByText(/This page is read-only/)).toBeInTheDocument();
     expect(screen.getByText("Kitchen sink is leaking")).toBeInTheDocument();
 
     // Service snapshot (as booked)
@@ -249,8 +250,114 @@ describe("Service booking details", () => {
     expect(within(entries[2]).getByText(/Deleted user \(Customer\)/)).toBeInTheDocument();
     expect(within(entries[2]).getByText("Plans changed")).toBeInTheDocument();
 
-    // No edit / delete / decision controls on the page.
-    expect(screen.queryAllByRole("button")).toHaveLength(0);
+    // Only the support actions an ACCEPTED booking allows.
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Mark as completed", "Cancel booking"]);
+  });
+
+  it("complete: checks the amount, needs a reason, then allows correcting the amount", async () => {
+    const backend = serviceBookingsBackend();
+    server.use(...backend.handlers);
+    const user = userEvent.setup();
+    renderWithProviders(<ServiceBookingDetailView bookingId="2" />);
+
+    await user.click(await screen.findByRole("button", { name: "Mark as completed" }));
+    let dialog = await screen.findByRole("alertdialog");
+    const submit = within(dialog).getByRole("button", { name: "Mark as completed" });
+    expect(submit).toBeDisabled(); // no reason yet
+    await user.type(within(dialog).getByLabelText(/^Reason/), "Provider had no internet");
+    await user.click(submit);
+    expect(within(dialog).getByRole("alert")).toHaveTextContent("Enter an amount more than 0");
+    expect(backend.calls.actions).toHaveLength(0);
+    await user.type(within(dialog).getByLabelText("Final amount (INR)"), "650");
+    await user.click(submit);
+    await waitFor(() => expect(toasts.success).toHaveBeenCalledWith("Booking completed."));
+    expect(backend.calls.actions).toEqual([{ action: "complete", bookingId: "2", body: { finalAmount: "650", reason: "Provider had no internet" } }]);
+
+    await user.click(await screen.findByRole("button", { name: "Correct final amount" }));
+    expect(screen.queryByRole("button", { name: "Cancel booking" })).toBeNull();
+    dialog = await screen.findByRole("alertdialog");
+    const input = within(dialog).getByLabelText("Final amount (INR)");
+    expect(input).toHaveValue("650");
+    await user.clear(input);
+    await user.type(input, "560");
+    await user.type(within(dialog).getByLabelText(/^Reason/), "Typing mistake");
+    await user.click(within(dialog).getByRole("button", { name: "Correct final amount" }));
+    expect(await screen.findByText("₹560")).toBeInTheDocument();
+    expect(backend.calls.actions.at(-1)).toMatchObject({ action: "final-amount", body: { finalAmount: "560" } });
+  });
+
+  it("cancel: sends the reason; no action is left afterwards", async () => {
+    const backend = serviceBookingsBackend();
+    server.use(...backend.handlers);
+    const user = userEvent.setup();
+    renderWithProviders(<ServiceBookingDetailView bookingId="2" />);
+    await user.click(await screen.findByRole("button", { name: "Cancel booking" }));
+    const dialog = await screen.findByRole("alertdialog");
+    await user.type(within(dialog).getByLabelText(/^Reason/), "Provider is ill");
+    await user.click(within(dialog).getByRole("button", { name: "Cancel booking" }));
+    await waitFor(() => expect(screen.queryByRole("group", { name: "Booking actions" })).toBeNull());
+    expect(backend.calls.actions).toEqual([{ action: "cancel", bookingId: "2", body: { reason: "Provider is ill" } }]);
+  });
+
+  it("a booking changed by someone else: shows the error, closes the dialog and reloads", async () => {
+    const backend = serviceBookingsBackend({ actionError: { status: 409, body: { success: false, message: "This booking is CANCELLED", code: "INVALID_BOOKING_TRANSITION" } } });
+    server.use(...backend.handlers);
+    const user = userEvent.setup();
+    renderWithProviders(<ServiceBookingDetailView bookingId="2" />);
+    await user.click(await screen.findByRole("button", { name: "Cancel booking" }));
+    const dialog = await screen.findByRole("alertdialog");
+    await user.type(within(dialog).getByLabelText(/^Reason/), "Provider is ill");
+    await user.click(within(dialog).getByRole("button", { name: "Cancel booking" }));
+    await waitFor(() => expect(toasts.error).toHaveBeenCalledWith("This booking is CANCELLED"));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    await waitFor(() => expect(backend.calls.detail.length).toBeGreaterThan(1));
+  });
+
+  it("complaint: shows payment and review, settles with 0, removes the review", async () => {
+    const detail = {
+      ...BOOKING_DETAIL,
+      booking: {
+        ...BOOKING_DETAIL.booking,
+        status: "DISPUTED",
+        statusReason: "Still leaking",
+        pricing: { ...BOOKING_DETAIL.booking.pricing, finalAmount: "650.00" },
+        payment: { method: "CASH", status: "PAID", amount: "650.00", paidAt: "2026-12-21T09:00:00.000Z" },
+        review: { rating: 1, comment: "rude words", createdAt: "2026-12-21T10:00:00.000Z" },
+      },
+    };
+    const backend = serviceBookingsBackend({ detail });
+    server.use(...backend.handlers);
+    const user = userEvent.setup();
+    renderWithProviders(<ServiceBookingDetailView bookingId="2" />);
+    expect(await screen.findByText(/^₹650 received/)).toBeInTheDocument();
+    expect(screen.getByText("1 out of 5")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Settle complaint" }));
+    let dialog = await screen.findByRole("alertdialog");
+    const input = within(dialog).getByLabelText("Final amount (INR)");
+    expect(input).toHaveValue("650.00");
+    await user.clear(input);
+    await user.type(input, "0");
+    await user.type(within(dialog).getByLabelText(/^Reason/), "Money returned");
+    await user.click(within(dialog).getByRole("button", { name: "Settle complaint" }));
+    await waitFor(() => expect(toasts.success).toHaveBeenCalledWith("Complaint settled."));
+    expect(backend.calls.actions[0]).toEqual({ action: "resolve-dispute", bookingId: "2", body: { finalAmount: "0", reason: "Money returned" } });
+
+    await user.click(await screen.findByRole("button", { name: "Remove review" }));
+    dialog = await screen.findByRole("alertdialog");
+    await user.type(within(dialog).getByLabelText(/^Reason/), "Abusive words");
+    await user.click(within(dialog).getByRole("button", { name: "Remove review" }));
+    await waitFor(() => expect(screen.queryByText("rude words")).toBeNull());
+    expect(backend.calls.actions[1]).toEqual({ action: "remove-review", bookingId: "2", body: { reason: "Abusive words" } });
+  });
+
+  it("actions per status and the amount rule", () => {
+    const actions = (status, over) => bookingActionsFor({ status, ...over });
+    expect(["REQUESTED", "ACCEPTED", "IN_PROGRESS", "COMPLETED", "DISPUTED", "REJECTED", "CANCELLED"].map((s) => actions(s))).toEqual([["cancel"], ["complete", "cancel"], ["complete", "cancel"], ["correctAmount"], ["resolveDispute"], [], []]);
+    expect(actions("COMPLETED", { pricing: { pricingModel: "FREE" }, review: { rating: 1 } })).toEqual(["removeReview"]);
+    expect(checkFinalAmount("0", { allowZero: true })).toBeNull();
+    for (const ok of ["650", "650.5", " 1.00 "]) expect(checkFinalAmount(ok)).toBeNull();
+    for (const bad of ["", "0", "-1", "1.555", "1,000", "abc"]) expect(checkFinalAmount(bad)).not.toBeNull();
   });
 
   it("a booking without a service snapshot says so", async () => {

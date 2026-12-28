@@ -7,8 +7,16 @@
 //   REQUESTED -> REJECTED                      (provider; optional reason)
 //   REQUESTED -> CANCELLED                     (customer; any time)
 //   ACCEPTED  -> CANCELLED                     (customer; until cancelCutoffMinutes before scheduledAt)
-//   IN_PROGRESS / COMPLETED / DISPUTED: reserved for the execution phases - no API moves a
-//   booking there in Phase 6.8 (a provider can NOT mark a booking COMPLETED).
+//   ACCEPTED  -> CANCELLED                     (provider; reason required)
+//   ACCEPTED  -> IN_PROGRESS                   (provider)
+//   IN_PROGRESS -> COMPLETED                   (provider; with the final amount, paid in cash)
+//   Admin (support, services/admin/bookingActions.service.js; reason required):
+//   REQUESTED | ACCEPTED | IN_PROGRESS -> CANCELLED, ACCEPTED | IN_PROGRESS -> COMPLETED,
+//   and correcting the final amount of a COMPLETED booking
+//   COMPLETED -> DISPUTED                      (customer; once, within 72 hours)
+//   DISPUTED  -> COMPLETED                     (admin settles the complaint)
+//   Rescheduling (customer; same time limit as cancelling) sets the new time and always
+//   returns to REQUESTED: the provider has to accept the new time.
 const { getPrisma } = require('../config/prisma');
 const { formatAddress } = require('./customerAddress.service');
 const { parseJsonArray } = require('./admin/serviceCatalog.service');
@@ -21,12 +29,14 @@ const DEFAULT_BOOKING_SETTINGS = Object.freeze({
   maxAdvanceDays: 30, // latest booking: now + 30 days
   cancelCutoffMinutes: 60, // an ACCEPTED booking can be cancelled until 60 min before it starts
   maxOpenRequests: 10, // REQUESTED bookings one customer may have at the same time
+  slotMinutes: 60, // accepted bookings of one provider start at least this far apart (0 = no check)
 });
 const SETTING_LIMITS = {
   minLeadMinutes: [0, 7 * 24 * 60],
   maxAdvanceDays: [1, 365],
   cancelCutoffMinutes: [0, 7 * 24 * 60],
   maxOpenRequests: [1, 100],
+  slotMinutes: [0, 24 * 60],
 };
 const CACHE_TTL_MS = 60 * 1000;
 let settingsCache = null;
@@ -71,13 +81,29 @@ const EVENT_TYPES = Object.freeze({
   REJECTED: 'BOOKING_REJECTED',
   STARTED: 'BOOKING_STARTED',
   PROGRESS_UPDATED: 'BOOKING_PROGRESS_UPDATED',
+  COMPLETED: 'BOOKING_COMPLETED',
   CANCELLED: 'BOOKING_CANCELLED',
+  AMOUNT_CORRECTED: 'BOOKING_AMOUNT_CORRECTED',
+  RESCHEDULED: 'BOOKING_RESCHEDULED',
+  QUOTE_SENT: 'BOOKING_QUOTE_SENT',
+  QUOTE_ACCEPTED: 'BOOKING_QUOTE_ACCEPTED',
+  QUOTE_REJECTED: 'BOOKING_QUOTE_REJECTED',
+  CASH_RECEIVED: 'BOOKING_CASH_RECEIVED',
+  REVIEWED: 'BOOKING_REVIEWED',
+  REVIEW_REMOVED: 'BOOKING_REVIEW_REMOVED',
+  DISPUTED: 'BOOKING_DISPUTED',
+  DISPUTE_RESOLVED: 'BOOKING_DISPUTE_RESOLVED',
+  CHAT_STARTED: 'BOOKING_CHAT_STARTED', // links the chat (bookingChat.service.js); not shown in the app
 });
 const TRANSITIONS = Object.freeze({
   ACCEPT: { from: ['REQUESTED'], to: 'ACCEPTED', actorRole: 'SERVICE_PROVIDER', eventType: EVENT_TYPES.ACCEPTED },
   REJECT: { from: ['REQUESTED'], to: 'REJECTED', actorRole: 'SERVICE_PROVIDER', eventType: EVENT_TYPES.REJECTED },
   START: { from: ['ACCEPTED'], to: 'IN_PROGRESS', actorRole: 'SERVICE_PROVIDER', eventType: EVENT_TYPES.STARTED },
+  COMPLETE: { from: ['IN_PROGRESS'], to: 'COMPLETED', actorRole: 'SERVICE_PROVIDER', eventType: EVENT_TYPES.COMPLETED },
+  PROVIDER_CANCEL: { from: ['ACCEPTED'], to: 'CANCELLED', actorRole: 'SERVICE_PROVIDER', eventType: EVENT_TYPES.CANCELLED },
   CANCEL: { from: ['REQUESTED', 'ACCEPTED'], to: 'CANCELLED', actorRole: 'CUSTOMER', eventType: EVENT_TYPES.CANCELLED },
+  ADMIN_CANCEL: { from: ['REQUESTED', 'ACCEPTED', 'IN_PROGRESS'], to: 'CANCELLED', actorRole: 'ADMIN', eventType: EVENT_TYPES.CANCELLED },
+  ADMIN_COMPLETE: { from: ['ACCEPTED', 'IN_PROGRESS'], to: 'COMPLETED', actorRole: 'ADMIN', eventType: EVENT_TYPES.COMPLETED },
 });
 
 // Can the customer cancel now? { allowed, reason }
@@ -89,6 +115,37 @@ const cancellationCheck = (booking, now, settings) => {
     return { allowed: false, reason: 'CANCELLATION_WINDOW_CLOSED', deadline };
   }
   return { allowed: false, reason: 'INVALID_BOOKING_TRANSITION' };
+};
+
+// ---- After completion ---------------------------------------------------------------
+const QUOTABLE_STATUSES = ['ACCEPTED', 'IN_PROGRESS']; // QUOTE bookings: when a price can be offered and accepted
+const PAYABLE_STATUSES = ['COMPLETED', 'DISPUTED'];
+const CASH_PAYMENT = Object.freeze({ purpose: 'SERVICE_BOOKING', gateway: 'CASH' }); // + referenceId = booking id
+const DISPUTE_WINDOW_HOURS = 72;
+
+const hasEvent = (events, type) => events.some((e) => e.eventType === type);
+const canReview = (booking, events) => booking.status === 'COMPLETED' && !hasEvent(events, EVENT_TYPES.REVIEWED);
+const canDispute = (booking, events, now) => {
+  if (booking.status !== 'COMPLETED' || hasEvent(events, EVENT_TYPES.DISPUTED)) return false;
+  const completed = events.find((e) => e.eventType === EVENT_TYPES.COMPLETED);
+  return Boolean(completed) && now.getTime() - new Date(completed.createdAt).getTime() <= DISPUTE_WINDOW_HOURS * 60 * 60 * 1000;
+};
+
+// ---- Chat (bookingChat.service.js) -----------------------------------------------------
+const CHAT_AFTER_COMPLETION_HOURS = 72;
+
+const canChat = (booking, events, now) => {
+  if (['ACCEPTED', 'IN_PROGRESS', 'DISPUTED'].includes(booking.status)) return true;
+  if (booking.status !== 'COMPLETED') return false;
+  const completed = events.find((e) => e.eventType === EVENT_TYPES.COMPLETED);
+  return Boolean(completed) && now.getTime() - new Date(completed.createdAt).getTime() <= CHAT_AFTER_COMPLETION_HOURS * 60 * 60 * 1000;
+};
+
+// conversations.id of the booking's chat, or null before the first message.
+const conversationIdOf = (events) => {
+  const event = events.find((e) => e.eventType === EVENT_TYPES.CHAT_STARTED);
+  const id = event && parseJson(event.metadata)?.conversationId;
+  return id ? BigInt(id) : null;
 };
 
 // ---- Money / numbers --------------------------------------------------------------
@@ -170,11 +227,25 @@ const pricingView = (row) => ({
     row.pricingModel === 'HOURLY'
       ? 'Hourly rate at booking time; the total depends on the time worked.'
       : row.pricingModel === 'QUOTE'
-        ? 'The provider will send a quote; no price is fixed yet.'
+        ? row.quotedAmount === null || row.quotedAmount === undefined
+          ? 'The provider will send a quote; no price is fixed yet.'
+          : 'Quoted price accepted by the customer.'
         : row.pricingModel === 'FREE'
           ? 'Free service.'
           : 'Listed price at booking time.',
 });
+
+// null until there is something to pay. payment: the CASH row of `payments`, if any.
+const paymentView = (row, payment) => {
+  if (payment) return { method: 'CASH', status: 'PAID', amount: money(payment.amount), paidAt: iso(payment.paidAt) };
+  if (!PAYABLE_STATUSES.includes(row.status) || !(Number(row.finalAmount) > 0)) return null;
+  return { method: 'CASH', status: 'PENDING', amount: money(row.finalAmount), paidAt: null };
+};
+
+const reviewView = (r) => (r ? { rating: r.rating, comment: r.comment ?? null, createdAt: iso(r.createdAt) } : null);
+
+// The latest quote of a QUOTE booking (null before the first one).
+const quoteView = (q) => (q ? { id: Number(q.id), amount: money(q.amount), details: q.details ?? null, status: q.status, createdAt: iso(q.createdAt) } : null);
 
 const serviceView = (snap) =>
   snap
@@ -223,7 +294,9 @@ const areaView = (a) =>
     countryCode: a.countryCode,
   };
 
-const FULL_ADDRESS_FOR_PROVIDER = new Set(['ACCEPTED', 'IN_PROGRESS', 'COMPLETED', 'DISPUTED']);
+// From acceptance on, both sides see each other's contact details: the provider the full
+// address and the customer's phone, the customer the provider's phone.
+const CONTACT_SHARED = new Set(['ACCEPTED', 'IN_PROGRESS', 'COMPLETED', 'DISPUTED']);
 
 const eventView = (e) => ({
   id: Number(e.id),
@@ -234,8 +307,10 @@ const eventView = (e) => ({
   reason: e.reason ?? null,
   createdAt: iso(e.createdAt),
 });
+const historyView = (events) => events.filter((e) => e.eventType !== EVENT_TYPES.CHAT_STARTED).map(eventView);
 
-const toCustomerBookingDto = (row, { now, settings, events } = {}) => {
+// providerPhone: the provider's CURRENT number (not a snapshot), shown only once accepted.
+const toCustomerBookingDto = (row, { now, settings, events, providerPhone = null, payment, review, quote, unreadMessages = 0 } = {}) => {
   const service = parseJson(row.serviceSnapshot);
   const address = parseJson(row.addressSnapshot);
   const cancel = cancellationCheck(row, now, settings);
@@ -245,13 +320,33 @@ const toCustomerBookingDto = (row, { now, settings, events } = {}) => {
     ...statusView(row),
     scheduledAt: iso(row.scheduledAt),
     service: serviceView(service),
-    provider: service?.provider ? { publicId: service.provider.publicId, displayName: service.provider.displayName } : null,
+    provider: service?.provider
+      ? {
+          publicId: service.provider.publicId,
+          displayName: service.provider.displayName,
+          phone: CONTACT_SHARED.has(row.status) ? providerPhone : null,
+        }
+      : null,
     address: addressView(address),
     pricing: pricingView(row),
     customerNote: row.customerNote ?? null,
+    payment: paymentView(row, payment),
     canCancel: cancel.allowed,
+    canReschedule: cancel.allowed, // same time limit
     cancelDeadline: row.status === 'ACCEPTED' && cancel.deadline ? iso(cancel.deadline) : null,
-    ...(Array.isArray(events) ? { events: events.map(eventView) } : {}),
+    // Detail only (needs the events).
+    ...(Array.isArray(events)
+      ? {
+          canReview: canReview(row, events),
+          canDispute: canDispute(row, events, now),
+          canChat: canChat(row, events, now),
+          unreadMessages,
+          canDecideQuote: quote?.status === 'PENDING' && QUOTABLE_STATUSES.includes(row.status),
+          quote: quoteView(quote),
+          review: reviewView(review),
+          events: historyView(events),
+        }
+      : {}),
     createdAt: iso(row.createdAt),
     updatedAt: iso(row.updatedAt),
   };
@@ -259,10 +354,10 @@ const toCustomerBookingDto = (row, { now, settings, events } = {}) => {
 
 const firstName = (name) => (name ? String(name).trim().split(/\s+/)[0] : null);
 
-const toProviderBookingDto = (row, { now, events } = {}) => {
+const toProviderBookingDto = (row, { now, events, payment, review, quote, unreadMessages = 0 } = {}) => {
   const service = parseJson(row.serviceSnapshot);
   const address = parseJson(row.addressSnapshot);
-  const full = FULL_ADDRESS_FOR_PROVIDER.has(row.status);
+  const full = CONTACT_SHARED.has(row.status);
   const open = row.status === 'REQUESTED' && new Date(row.scheduledAt).getTime() > now.getTime();
   return {
     id: Number(row.id),
@@ -278,11 +373,18 @@ const toProviderBookingDto = (row, { now, events } = {}) => {
     area: full ? null : areaView(address),
     pricing: pricingView(row),
     customerNote: row.customerNote ?? null,
+    payment: paymentView(row, payment),
     canAccept: open,
     canReject: row.status === 'REQUESTED',
     canStart: row.status === 'ACCEPTED',
     canUpdateProgress: row.status === 'IN_PROGRESS',
-    ...(Array.isArray(events) ? { events: events.map(eventView) } : {}),
+    canSendQuote: row.pricingModel === 'QUOTE' && QUOTABLE_STATUSES.includes(row.status),
+    canComplete: row.status === 'IN_PROGRESS' && (row.pricingModel !== 'QUOTE' || money(row.quotedAmount) !== null),
+    canCancel: row.status === 'ACCEPTED',
+    canMarkCashReceived: paymentView(row, payment)?.status === 'PENDING',
+    ...(Array.isArray(events)
+      ? { canChat: canChat(row, events, now), unreadMessages, quote: quoteView(quote), review: reviewView(review), events: historyView(events) }
+      : {}),
     createdAt: iso(row.createdAt),
     updatedAt: iso(row.updatedAt),
   };
@@ -295,6 +397,17 @@ module.exports = {
   OPEN_STATUSES,
   EVENT_TYPES,
   TRANSITIONS,
+  CONTACT_SHARED,
+  QUOTABLE_STATUSES,
+  PAYABLE_STATUSES,
+  CASH_PAYMENT,
+  DISPUTE_WINDOW_HOURS,
+  canReview,
+  canDispute,
+  canChat,
+  conversationIdOf,
+  paymentView,
+  reviewView,
   resolveBookingSettings,
   loadBookingSettings,
   clearBookingSettingsCache,

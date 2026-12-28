@@ -12,7 +12,7 @@
 // Deliberately NOT accepted (strict objects reject them): customerId / userId, listing or
 // service ids, price, amount, currency, status, commission - all of these come from the server.
 const { z } = require('./common');
-const { numericId } = require('./adminService.validators');
+const { numericId, optionalPrice } = require('./adminService.validators');
 
 const BOOKING_STATUSES = ['REQUESTED', 'ACCEPTED', 'REJECTED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED', 'DISPUTED'];
 const MAX_PAGE_SIZE = 50;
@@ -76,6 +76,78 @@ const progressBookingBody = z.strictObject({
     .max(500, 'note is too long (max 500 characters)'),
 });
 
+// finalAmount is required except for a FREE booking (the service checks this).
+const completeBookingBody = z.strictObject({ finalAmount: optionalPrice, note: reason('note') });
+const providerCancelBookingBody = z.strictObject({
+  reason: z
+    .string({ error: 'reason is required' })
+    .trim()
+    .min(1, 'Tell the customer why you are cancelling')
+    .max(500, 'reason is too long (max 500 characters)'),
+});
+
+// scheduledAt (optional): the time shown to the provider; 409 when the customer moved it since.
+const acceptBookingBody = z.strictObject({ scheduledAt: scheduledAt.optional() });
+const rescheduleBookingBody = z.strictObject({ scheduledAt });
+const reviewBookingBody = z.strictObject({
+  rating: z.number({ error: 'rating must be a number from 1 to 5' }).int('rating must be a whole number').min(1, 'rating must be 1 to 5').max(5, 'rating must be 1 to 5'),
+  comment: z
+    .string({ error: 'comment must be text' })
+    .trim()
+    .max(1000, 'comment is too long (max 1000 characters)')
+    .nullish()
+    .transform((v) => v || null),
+});
+const quoteBody = z
+  .strictObject({ amount: optionalPrice, details: reason('details') })
+  .refine((b) => Number(b.amount) > 0, { path: ['amount'], message: 'amount must be more than 0' });
+const quoteDecisionBody = z.strictObject({
+  quoteId: numericId,
+  decision: z.enum(['ACCEPT', 'REJECT'], { error: 'decision must be ACCEPT or REJECT' }),
+});
+const disputeBookingBody = z.strictObject({
+  reason: z.string({ error: 'reason is required' }).trim().min(10, 'Describe the problem (at least 10 characters)').max(500, 'reason is too long (max 500 characters)'),
+});
+// Without a cursor: the latest messages. afterId: newer ones (polling). beforeId: older ones.
+const messageListQuery = z
+  .strictObject({
+    afterId: numericId.optional(),
+    beforeId: numericId.optional(),
+    limit: z.coerce.number().int().min(1).max(100, 'limit can be at most 100').default(50),
+  })
+  .refine((q) => !(q.afterId && q.beforeId), { path: ['beforeId'], message: 'Use afterId or beforeId, not both' });
+const sendMessageBody = z.strictObject({
+  body: z.string({ error: 'body is required' }).trim().min(1, 'Write a message').max(1000, 'The message is too long (max 1000 characters)'),
+});
+const readMessagesBody = z.strictObject({ messageId: numericId });
+const clockTime = z
+  .string({ error: 'time must be HH:MM' })
+  .regex(/^(([01]\d|2[0-3]):[0-5]\d|24:00)$/, 'time must be HH:MM, e.g. 09:00 (24:00 = end of the day)')
+  .transform((v) => Number(v.slice(0, 2)) * 60 + Number(v.slice(3)));
+// Replaces the whole week. An empty list: bookable at any time. A day left out: closed.
+const workingHoursBody = z
+  .strictObject({
+    days: z
+      .array(
+        z
+          .strictObject({
+            weekday: z.number({ error: 'weekday must be 0 (Sunday) to 6 (Saturday)' }).int().min(0).max(6, 'weekday must be 0 (Sunday) to 6 (Saturday)'),
+            start: clockTime,
+            end: clockTime,
+          })
+          .refine((d) => d.start < d.end, { path: ['end'], message: 'end must be after start' })
+      )
+      .max(7),
+  })
+  .refine((b) => new Set(b.days.map((d) => d.weekday)).size === b.days.length, { path: ['days'], message: 'Each weekday can be given once' });
+const availableTimesQuery = z.strictObject({ date: z.iso.date({ error: 'date must be YYYY-MM-DD' }) });
+const cashSummaryQuery = z.strictObject({ scheduledFrom: dateFilter('scheduledFrom').optional(), scheduledTo: dateFilter('scheduledTo').optional() });
+const providerReviewsParams = z.strictObject({ publicId: z.uuid('publicId must be a provider public id') });
+const providerReviewsQuery = z.strictObject({
+  page: z.coerce.number().int().min(1).max(100000).default(1),
+  pageSize: z.coerce.number().int().min(1).max(MAX_PAGE_SIZE).default(20),
+});
+
 module.exports = {
   BOOKING_STATUSES,
   MAX_PAGE_SIZE,
@@ -87,4 +159,20 @@ module.exports = {
   rejectBookingBody,
   cancelBookingBody,
   progressBookingBody,
+  completeBookingBody,
+  providerCancelBookingBody,
+  acceptBookingBody,
+  rescheduleBookingBody,
+  reviewBookingBody,
+  quoteBody,
+  quoteDecisionBody,
+  disputeBookingBody,
+  messageListQuery,
+  sendMessageBody,
+  readMessagesBody,
+  workingHoursBody,
+  availableTimesQuery,
+  cashSummaryQuery,
+  providerReviewsParams,
+  providerReviewsQuery,
 };

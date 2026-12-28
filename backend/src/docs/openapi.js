@@ -29,7 +29,7 @@ const commonAuthErrors = {
   }),
 };
 
-// 429 from one of the dedicated per-user limits (discovery, availability, heartbeat).
+// 429 from one of the dedicated per-user limits (discovery, availability, heartbeat, chat).
 const dedicatedLimitError = (message) =>
   errorRef('Dedicated per-user rate limit exceeded (counted instead of the general limit)', {
     success: false,
@@ -63,7 +63,7 @@ const buildBaseSpec = () => ({
       '### Rate Limits',
       'Every `/api` request is counted by exactly one limiter. Over a limit: `429 RATE_LIMITED` with `retryAfterSeconds` and `RateLimit` / `RateLimit-Policy` headers.',
       '- **General API**: 100 requests / 15 minutes per signed-in user, otherwise per client IP (`RATE_LIMIT_GLOBAL_*`).',
-      '- **Dedicated per-user limits** (only with a valid app token; counted instead of the general limit): `GET /api/services/{publicId}/providers` 60 / minute; `GET /api/provider/availability` 30 / minute; `PATCH /api/provider/availability` 10 / minute; `POST /api/provider/availability/heartbeat` 6 / minute.',
+      '- **Dedicated per-user limits** (only with a valid app token; counted instead of the general limit): `GET /api/services/{publicId}/providers` 60 / minute; `GET /api/provider/availability` 30 / minute; `PATCH /api/provider/availability` 10 / minute; `POST /api/provider/availability/heartbeat` 6 / minute; booking chat: reading 60 / minute, sending 20 / minute.',
       '- **Admin API** (valid admin token): 600 / 15 minutes per admin, instead of the general limit.',
       '- **Authentication endpoints** keep their own limits in addition to the general limit (login, registration, Google sign-in, token refresh).',
       '- The client IP honours `TRUST_PROXY` only; `X-Forwarded-For` is ignored unless a proxy hop is trusted.',
@@ -144,7 +144,7 @@ const buildBaseSpec = () => ({
       description: [
         'Customers book an approved provider for a catalog service; providers accept or reject; customers can cancel (Phase 6.8). App login required: create / customer routes need the `CUSTOMER` role, provider routes an ACTIVE `SERVICE_PROVIDER` role. Counted by the general rate limit.',
         '',
-        '**Lifecycle** (`status`; `REQUESTED` is the pending state): create -> `REQUESTED`; provider: `REQUESTED` -> `ACCEPTED` | `REJECTED`, `ACCEPTED` -> `IN_PROGRESS` (`/start`), and progress updates while `IN_PROGRESS` (`/progress`); customer: `REQUESTED` -> `CANCELLED` (any time), `ACCEPTED` -> `CANCELLED` (until `cancelCutoffMinutes`, default 60, before `scheduledAt`). `COMPLETED` (requires proof, final-price approval, payment, and customer OTP confirmation) and `DISPUTED` are reserved for later phases; no endpoint sets them yet. A decision on a booking that is not in the required source status answers 409 `INVALID_BOOKING_TRANSITION`; two simultaneous decisions: exactly one succeeds, the other gets 409.',
+        '**Lifecycle** (`status`; `REQUESTED` is the pending state): create -> `REQUESTED`; provider: `REQUESTED` -> `ACCEPTED` | `REJECTED`, `ACCEPTED` -> `IN_PROGRESS` (`/start`), progress updates while `IN_PROGRESS` (`/progress`), `IN_PROGRESS` -> `COMPLETED` with the final amount (`/complete`; paid in cash, no online payment yet), `ACCEPTED` -> `CANCELLED` with a reason (`/cancel`); customer: `REQUESTED` -> `CANCELLED` (any time), `ACCEPTED` -> `CANCELLED` (until `cancelCutoffMinutes`, default 60, before `scheduledAt`). After completion the provider records the cash (`/cash-received`), and the customer can review once (`/review`) or report a problem within 72 hours (`/dispute`: `COMPLETED` -> `DISPUTED`; an admin settles it back to `COMPLETED`). The customer can move an open booking (`/reschedule`), which returns it to `REQUESTED`. Accepted bookings of one provider start at least `slotMinutes` (default 60) apart, otherwise 409 `SLOT_UNAVAILABLE`. Each step notifies the other side: `GET /api/notifications` and a push to the devices registered with `POST /api/users/me/devices`. A decision on a booking that is not in the required source status answers 409 `INVALID_BOOKING_TRANSITION`; two simultaneous decisions: exactly one succeeds, the other gets 409.',
         '',
         '**Snapshots**: at creation the booking stores a copy of the saved address and of the service (catalog name, category, listing title, provider name, pricing). Later edits or deletion of the address, or changes to the listing, never change a booking.',
         '',
@@ -165,7 +165,7 @@ const buildBaseSpec = () => ({
       description: [
         'Admin view of service bookings and the booking cancellation setting (Phase 6.8A). Read: `services.approve` (Super Admins have every permission). Save the setting: Super Admin. Counted by the admin rate limit.',
         '',
-        '**Read-only**: no admin endpoint accepts, rejects, cancels, completes, re-assigns or re-prices a booking, and snapshots are never rewritten.',
+        '**Support actions** (`services.approve`, reason required): cancel an open booking, complete one the provider did not finish in the app, correct the final amount of a completed booking, settle a complaint, and remove an abusive review. Each writes an event with actor role `ADMIN`, an audit log entry, and notifies the customer and the provider. No endpoint accepts, rejects or re-assigns a booking, and snapshots are never rewritten.',
         '',
         '**Personal information**: customer and provider are shown with public id and name only (no account phone or email). The address snapshot contains the contact name and phone chosen for the visit. Deleted accounts are shown as deleted, without a name.',
         '',
@@ -825,8 +825,8 @@ const buildBaseSpec = () => ({
           pricingModel: { type: 'string', enum: ['FIXED', 'HOURLY', 'QUOTE', 'FREE'] },
           listedPrice: { type: 'string', nullable: true, example: '500.00', description: 'The listing price at booking time (HOURLY: rate; FREE: 0.00; QUOTE: null). Not a payable amount.' },
           currency: { type: 'string', example: 'INR' },
-          quotedAmount: { type: 'string', nullable: true, description: 'Set by the quote phase (6.9); null now' },
-          finalAmount: { type: 'string', nullable: true, description: 'Set by the payment phases; null now' },
+          quotedAmount: { type: 'string', nullable: true, description: 'Price accepted by the customer (QUOTE bookings)' },
+          finalAmount: { type: 'string', nullable: true, description: 'Total to pay in cash, written by the provider when completing; null before' },
           note: { type: 'string', example: 'Listed price at booking time.' },
         },
       },
@@ -872,11 +872,53 @@ const buildBaseSpec = () => ({
           cancelledBy: { type: 'string', enum: ['CUSTOMER', 'PROVIDER', 'ADMIN', 'SYSTEM'], nullable: true },
           scheduledAt: { type: 'string', format: 'date-time', description: 'UTC' },
           service: { $ref: '#/components/schemas/BookingService' },
-          provider: { type: 'object', properties: { publicId: { type: 'string', format: 'uuid' }, displayName: { type: 'string' } } },
+          provider: {
+            type: 'object',
+            properties: {
+              publicId: { type: 'string', format: 'uuid' },
+              displayName: { type: 'string' },
+              phone: { type: 'string', nullable: true, example: '+919876543210', description: 'Only once ACCEPTED (also IN_PROGRESS / COMPLETED / DISPUTED); otherwise null' },
+            },
+          },
           address: { $ref: '#/components/schemas/BookingAddress' },
           pricing: { $ref: '#/components/schemas/BookingPricing' },
           customerNote: { type: 'string', nullable: true },
+          payment: {
+            type: 'object',
+            nullable: true,
+            description: 'Null until there is something to pay',
+            properties: {
+              method: { type: 'string', enum: ['CASH'] },
+              status: { type: 'string', enum: ['PENDING', 'PAID'] },
+              amount: { type: 'string', example: '650.00' },
+              paidAt: { type: 'string', format: 'date-time', nullable: true },
+            },
+          },
+          quote: {
+            type: 'object',
+            nullable: true,
+            description: 'Latest quote of a QUOTE booking; detail only',
+            properties: {
+              id: { type: 'integer' },
+              amount: { type: 'string', example: '900.00' },
+              details: { type: 'string', nullable: true },
+              status: { type: 'string', enum: ['PENDING', 'ACCEPTED', 'REJECTED', 'WITHDRAWN'] },
+              createdAt: { type: 'string', format: 'date-time' },
+            },
+          },
+          review: {
+            type: 'object',
+            nullable: true,
+            description: 'Detail only',
+            properties: { rating: { type: 'integer' }, comment: { type: 'string', nullable: true }, createdAt: { type: 'string', format: 'date-time' } },
+          },
           canCancel: { type: 'boolean' },
+          canReschedule: { type: 'boolean' },
+          canChat: { type: 'boolean', description: 'Detail only: messages can be sent now' },
+          unreadMessages: { type: 'integer', description: 'Detail only' },
+          canDecideQuote: { type: 'boolean', description: 'Detail only' },
+          canReview: { type: 'boolean', description: 'Detail only' },
+          canDispute: { type: 'boolean', description: 'Detail only' },
           cancelDeadline: { type: 'string', format: 'date-time', nullable: true, description: 'ACCEPTED bookings: last moment to cancel' },
           createdAt: { type: 'string', format: 'date-time' },
           updatedAt: { type: 'string', format: 'date-time' },
@@ -915,8 +957,45 @@ const buildBaseSpec = () => ({
           },
           pricing: { $ref: '#/components/schemas/BookingPricing' },
           customerNote: { type: 'string', nullable: true },
+          payment: {
+            type: 'object',
+            nullable: true,
+            description: 'Null until there is something to pay',
+            properties: {
+              method: { type: 'string', enum: ['CASH'] },
+              status: { type: 'string', enum: ['PENDING', 'PAID'] },
+              amount: { type: 'string', example: '650.00' },
+              paidAt: { type: 'string', format: 'date-time', nullable: true },
+            },
+          },
+          quote: {
+            type: 'object',
+            nullable: true,
+            description: 'Latest quote of a QUOTE booking; detail only',
+            properties: {
+              id: { type: 'integer' },
+              amount: { type: 'string', example: '900.00' },
+              details: { type: 'string', nullable: true },
+              status: { type: 'string', enum: ['PENDING', 'ACCEPTED', 'REJECTED', 'WITHDRAWN'] },
+              createdAt: { type: 'string', format: 'date-time' },
+            },
+          },
+          review: {
+            type: 'object',
+            nullable: true,
+            description: 'Detail only',
+            properties: { rating: { type: 'integer' }, comment: { type: 'string', nullable: true }, createdAt: { type: 'string', format: 'date-time' } },
+          },
+          canMarkCashReceived: { type: 'boolean' },
+          canChat: { type: 'boolean', description: 'Detail only: messages can be sent now' },
+          unreadMessages: { type: 'integer', description: 'Detail only' },
+          canSendQuote: { type: 'boolean' },
           canAccept: { type: 'boolean' },
           canReject: { type: 'boolean' },
+          canStart: { type: 'boolean' },
+          canUpdateProgress: { type: 'boolean' },
+          canComplete: { type: 'boolean' },
+          canCancel: { type: 'boolean' },
           createdAt: { type: 'string', format: 'date-time' },
           updatedAt: { type: 'string', format: 'date-time' },
         },
@@ -3495,6 +3574,408 @@ const buildBaseSpec = () => ({
         },
       },
     },
+    '/api/provider/bookings/{bookingId}/complete': {
+      post: {
+        tags: ['Service Bookings'],
+        summary: 'Complete an IN_PROGRESS booking with the final amount (IN_PROGRESS -> COMPLETED)',
+        description:
+          'The provider writes the total the customer pays in cash. For a QUOTE booking an accepted quote is needed (409 QUOTE_NOT_ACCEPTED); `finalAmount` can be left out (the quote) or be lower, not higher. Otherwise `finalAmount` must be more than 0, except for a FREE service (leave it out or send 0). Only an admin can correct it afterwards. Records a BOOKING_COMPLETED event and notifies the customer.',
+        security: [{ AppBearerAuth: [] }],
+        parameters: [activeRoleHeaderParam, { name: 'bookingId', in: 'path', required: true, schema: { type: 'integer', minimum: 1 } }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                additionalProperties: false,
+                properties: {
+                  finalAmount: { oneOf: [{ type: 'number', minimum: 0 }, { type: 'string' }], description: 'At most 2 decimals' },
+                  note: { type: 'string', maxLength: 500 },
+                },
+              },
+              example: { finalAmount: 650, note: 'Gas refilled' },
+            },
+          },
+        },
+        responses: {
+          200: { description: '`{ booking: ProviderBooking }`' },
+          400: errorRef('Invalid input, or INVALID_FINAL_AMOUNT'),
+          ...commonAuthErrors,
+          403: errorRef('SERVICE_PROVIDER role / approved profile required'),
+          404: errorRef('Unknown, or another provider\'s booking (BOOKING_NOT_FOUND)'),
+          409: errorRef('INVALID_BOOKING_TRANSITION or BOOKING_STATUS_CHANGED'),
+        },
+      },
+    },
+    '/api/provider/bookings/{bookingId}/cancel': {
+      post: {
+        tags: ['Service Bookings'],
+        summary: 'Provider cancels an ACCEPTED booking (ACCEPTED -> CANCELLED)',
+        description: 'Before the work starts. The reason is required and shown to the customer, who is notified. A REQUESTED booking is rejected instead (`/reject`).',
+        security: [{ AppBearerAuth: [] }],
+        parameters: [activeRoleHeaderParam, { name: 'bookingId', in: 'path', required: true, schema: { type: 'integer', minimum: 1 } }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: { type: 'object', required: ['reason'], additionalProperties: false, properties: { reason: { type: 'string', minLength: 1, maxLength: 500 } } },
+              example: { reason: 'My vehicle broke down' },
+            },
+          },
+        },
+        responses: {
+          200: { description: '`{ booking: ProviderBooking }`' },
+          400: errorRef('Invalid bookingId or missing reason'),
+          ...commonAuthErrors,
+          403: errorRef('SERVICE_PROVIDER role required'),
+          404: errorRef('Unknown, or another provider\'s booking (BOOKING_NOT_FOUND)'),
+          409: errorRef('INVALID_BOOKING_TRANSITION or BOOKING_STATUS_CHANGED'),
+        },
+      },
+    },
+    '/api/customer/bookings/{bookingId}/reschedule': {
+      post: {
+        tags: ['Service Bookings'],
+        summary: 'Move a booking to another time',
+        description: 'REQUESTED any time, ACCEPTED until the cancellation cutoff. The booking returns to REQUESTED: the provider has to accept the new time and is notified.',
+        security: [{ AppBearerAuth: [] }],
+        parameters: [activeRoleHeaderParam, { name: 'bookingId', in: 'path', required: true, schema: { type: 'integer', minimum: 1 } }],
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: { type: 'object', required: ['scheduledAt'], additionalProperties: false, properties: { scheduledAt: { type: 'string', format: 'date-time' } } }, example: { scheduledAt: '2026-12-21T10:30:00+05:30' } } },
+        },
+        responses: {
+          200: { description: '`{ booking: CustomerBooking }`' },
+          400: errorRef('Validation error, BOOKING_TIME_TOO_SOON, BOOKING_TIME_TOO_FAR or SAME_BOOKING_TIME'),
+          ...commonAuthErrors,
+          403: errorRef('CUSTOMER role required'),
+          404: errorRef('Not found'),
+          409: errorRef('SLOT_UNAVAILABLE, DUPLICATE_BOOKING, CANCELLATION_WINDOW_CLOSED, INVALID_BOOKING_TRANSITION or BOOKING_STATUS_CHANGED'),
+        },
+      },
+    },
+    '/api/customer/bookings/{bookingId}/review': {
+      post: {
+        tags: ['Service Bookings'],
+        summary: 'Rate a COMPLETED booking (once)',
+        description: 'Updates the provider rating shown in discovery. The provider is notified.',
+        security: [{ AppBearerAuth: [] }],
+        parameters: [activeRoleHeaderParam, { name: 'bookingId', in: 'path', required: true, schema: { type: 'integer', minimum: 1 } }],
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: { type: 'object', required: ['rating'], additionalProperties: false, properties: { rating: { type: 'integer', minimum: 1, maximum: 5 }, comment: { type: 'string', maxLength: 1000, nullable: true } } }, example: { rating: 5, comment: 'Quick and clean work' } } },
+        },
+        responses: {
+          201: { description: '`{ booking: CustomerBooking }`' },
+          400: errorRef('Validation error'),
+          ...commonAuthErrors,
+          403: errorRef('CUSTOMER role required'),
+          404: errorRef('Not found'),
+          409: errorRef('REVIEW_EXISTS or INVALID_BOOKING_TRANSITION'),
+        },
+      },
+    },
+    '/api/customer/bookings/{bookingId}/dispute': {
+      post: {
+        tags: ['Service Bookings'],
+        summary: 'Report a problem with a COMPLETED booking (COMPLETED -> DISPUTED)',
+        description: 'Once per booking, within 72 hours after completion. An admin settles it. The provider is notified and sees the reason.',
+        security: [{ AppBearerAuth: [] }],
+        parameters: [activeRoleHeaderParam, { name: 'bookingId', in: 'path', required: true, schema: { type: 'integer', minimum: 1 } }],
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: { type: 'object', required: ['reason'], additionalProperties: false, properties: { reason: { type: 'string', minLength: 10, maxLength: 500 } } }, example: { reason: 'The AC stopped cooling again the same day' } } },
+        },
+        responses: {
+          200: { description: '`{ booking: CustomerBooking }`' },
+          400: errorRef('Validation error'),
+          ...commonAuthErrors,
+          403: errorRef('CUSTOMER role required'),
+          404: errorRef('Not found'),
+          409: errorRef('DISPUTE_NOT_ALLOWED or INVALID_BOOKING_TRANSITION'),
+        },
+      },
+    },
+    '/api/provider/bookings/{bookingId}/cash-received': {
+      post: {
+        tags: ['Service Bookings'],
+        summary: 'Record that the customer paid the final amount in cash',
+        description: 'COMPLETED or DISPUTED bookings with a final amount above 0. Repeating it is safe (`alreadyReceived: true`). The customer is notified.',
+        security: [{ AppBearerAuth: [] }],
+        parameters: [activeRoleHeaderParam, { name: 'bookingId', in: 'path', required: true, schema: { type: 'integer', minimum: 1 } }],
+        requestBody: { required: false, content: { 'application/json': { schema: { type: 'object', additionalProperties: false }, example: {} } } },
+        responses: {
+          200: { description: '`{ booking: ProviderBooking, alreadyReceived }`' },
+          400: errorRef('Validation error'),
+          ...commonAuthErrors,
+          403: errorRef('SERVICE_PROVIDER role required'),
+          404: errorRef('Not found'),
+          409: errorRef('NOTHING_TO_PAY or INVALID_BOOKING_TRANSITION'),
+        },
+      },
+    },
+    '/api/provider/cash-summary': {
+      get: {
+        tags: ['Service Bookings'],
+        summary: 'Cash received and still to collect',
+        description: 'Completed bookings of this provider, optionally by scheduled time.',
+        security: [{ AppBearerAuth: [] }],
+        parameters: [activeRoleHeaderParam, { name: 'scheduledFrom', in: 'query', schema: { type: 'string', format: 'date-time' } }, { name: 'scheduledTo', in: 'query', schema: { type: 'string', format: 'date-time' } }],
+        responses: {
+          200: { description: '`{ currency, received: { bookings, amount }, pending: { bookings, amount } }`' },
+          400: errorRef('Validation error'),
+          ...commonAuthErrors,
+          403: errorRef('SERVICE_PROVIDER role required'),
+          404: errorRef('Not found'),
+        },
+      },
+    },
+    '/api/providers/{publicId}/reviews': {
+      get: {
+        tags: ['Service Bookings'],
+        summary: 'Reviews of a provider, newest first',
+        description: 'For any signed-in app user. Reviewers appear with their first name only (null for a deleted account).',
+        security: [{ AppBearerAuth: [] }],
+        parameters: [
+          { name: 'publicId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+          { name: 'page', in: 'query', schema: { type: 'integer', minimum: 1, default: 1 } },
+          { name: 'pageSize', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 50, default: 20 } },
+        ],
+        responses: {
+          200: { description: '`{ items: [{ id, rating, comment, reviewerName, createdAt }], summary: { average, count }, pagination }`' },
+          400: errorRef('Validation error'),
+          ...commonAuthErrors,
+          403: errorRef('Account suspended or pending'),
+          404: errorRef('Not found'),
+        },
+      },
+    },
+    '/api/provider/bookings/{bookingId}/quote': {
+      post: {
+        tags: ['Service Bookings'],
+        summary: 'Offer a price for a QUOTE booking',
+        description: 'While ACCEPTED or IN_PROGRESS. A new quote withdraws the one still waiting. The customer is notified.',
+        security: [{ AppBearerAuth: [] }],
+        parameters: [activeRoleHeaderParam, { name: 'bookingId', in: 'path', required: true, schema: { type: 'integer', minimum: 1 } }],
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: { type: 'object', required: ['amount'], additionalProperties: false, properties: { amount: { oneOf: [{ type: 'number' }, { type: 'string' }], description: 'More than 0' }, details: { type: 'string', maxLength: 500 } } }, example: { amount: 900, details: 'New pipe and labour' } } },
+        },
+        responses: {
+          201: { description: '`{ booking: ProviderBooking }`' },
+          400: errorRef('Validation error'),
+          ...commonAuthErrors,
+          403: errorRef('SERVICE_PROVIDER role required'),
+          404: errorRef('Not found'),
+          409: errorRef('NOT_QUOTE_BOOKING or INVALID_BOOKING_TRANSITION'),
+        },
+      },
+    },
+    '/api/customer/bookings/{bookingId}/quote-decision': {
+      post: {
+        tags: ['Service Bookings'],
+        summary: 'Accept or refuse the offered price',
+        description: 'Send the `quote.id` that was shown. Accepting sets `pricing.quotedAmount`, the most the provider can charge without a new quote.',
+        security: [{ AppBearerAuth: [] }],
+        parameters: [activeRoleHeaderParam, { name: 'bookingId', in: 'path', required: true, schema: { type: 'integer', minimum: 1 } }],
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: { type: 'object', required: ['quoteId', 'decision'], additionalProperties: false, properties: { quoteId: { type: 'integer' }, decision: { type: 'string', enum: ['ACCEPT', 'REJECT'] } } }, example: { quoteId: 12, decision: 'ACCEPT' } } },
+        },
+        responses: {
+          200: { description: '`{ booking: CustomerBooking }`' },
+          400: errorRef('Validation error'),
+          ...commonAuthErrors,
+          403: errorRef('CUSTOMER role required'),
+          404: errorRef('Not found'),
+          409: errorRef('QUOTE_NOT_OPEN, NOT_QUOTE_BOOKING, INVALID_BOOKING_TRANSITION or BOOKING_STATUS_CHANGED'),
+        },
+      },
+    },
+    '/api/customer/bookings/{bookingId}/messages': {
+      get: {
+        tags: ['Service Bookings'],
+        summary: 'Chat messages of a booking (customer)',
+        description:
+          'Oldest first. Without a cursor: the latest messages; `beforeId`: older ones; `afterId`: newer ones (poll with it every 5 seconds or more while the chat is open). `canSend` is true while ACCEPTED, IN_PROGRESS or DISPUTED and for 72 hours after completion. Own messages up to `otherLastReadAt` were read by the other side.\n\nRate limit: 60 requests / minute per user, together with `/messages/read`, counted instead of the general limit.',
+        security: [{ AppBearerAuth: [] }],
+        parameters: [
+          activeRoleHeaderParam,
+          { name: 'bookingId', in: 'path', required: true, schema: { type: 'integer', minimum: 1 } },
+          { name: 'afterId', in: 'query', schema: { type: 'integer', minimum: 1 }, description: 'Not together with beforeId' },
+          { name: 'beforeId', in: 'query', schema: { type: 'integer', minimum: 1 } },
+          { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 } },
+        ],
+        responses: {
+          200: { description: '`{ items: [{ id, isMine, body, createdAt }], hasMore, canSend, unreadCount, otherLastReadAt }`. `body` is null when the sender deleted their account.' },
+          400: errorRef('Validation error'),
+          ...commonAuthErrors,
+          403: errorRef('CUSTOMER role required'),
+          404: errorRef('BOOKING_NOT_FOUND'),
+          429: dedicatedLimitError('Too many chat requests. Please wait a moment and try again.'),
+        },
+      },
+      post: {
+        tags: ['Service Bookings'],
+        summary: 'Send a chat message (customer)',
+        description: 'Text only. The other side gets a push of type `BOOKING_MESSAGE` without the text.\n\nRate limit: 20 messages / minute per user, counted instead of the general limit.',
+        security: [{ AppBearerAuth: [] }],
+        parameters: [activeRoleHeaderParam, { name: 'bookingId', in: 'path', required: true, schema: { type: 'integer', minimum: 1 } }],
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: { type: 'object', required: ['body'], additionalProperties: false, properties: { body: { type: 'string', minLength: 1, maxLength: 1000 } } }, example: { body: 'Which floor is it?' } } },
+        },
+        responses: {
+          201: { description: '`{ message: { id, isMine, body, createdAt } }`' },
+          400: errorRef('Validation error'),
+          ...commonAuthErrors,
+          403: errorRef('CUSTOMER role required'),
+          404: errorRef('BOOKING_NOT_FOUND'),
+          409: errorRef('CHAT_CLOSED'),
+          429: dedicatedLimitError('You are sending messages too fast. Please wait a moment and try again.'),
+        },
+      },
+    },
+    '/api/customer/bookings/{bookingId}/messages/read': {
+      post: {
+        tags: ['Service Bookings'],
+        summary: 'Mark chat messages as read (customer)',
+        description: 'Everything up to `messageId`, the newest message on the screen. Shares the limit of reading messages.',
+        security: [{ AppBearerAuth: [] }],
+        parameters: [activeRoleHeaderParam, { name: 'bookingId', in: 'path', required: true, schema: { type: 'integer', minimum: 1 } }],
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: { type: 'object', required: ['messageId'], additionalProperties: false, properties: { messageId: { type: 'integer', minimum: 1 } } }, example: { messageId: 87 } } },
+        },
+        responses: {
+          200: { description: '`{ unreadCount }`' },
+          400: errorRef('Validation error'),
+          ...commonAuthErrors,
+          403: errorRef('CUSTOMER role required'),
+          404: errorRef('BOOKING_NOT_FOUND or MESSAGE_NOT_FOUND'),
+          429: dedicatedLimitError('Too many chat requests. Please wait a moment and try again.'),
+        },
+      },
+    },
+    '/api/provider/bookings/{bookingId}/messages': {
+      get: {
+        tags: ['Service Bookings'],
+        summary: 'Chat messages of a booking (provider)',
+        description:
+          'Oldest first. Without a cursor: the latest messages; `beforeId`: older ones; `afterId`: newer ones (poll with it every 5 seconds or more while the chat is open). `canSend` is true while ACCEPTED, IN_PROGRESS or DISPUTED and for 72 hours after completion. Own messages up to `otherLastReadAt` were read by the other side.\n\nRate limit: 60 requests / minute per user, together with `/messages/read`, counted instead of the general limit.',
+        security: [{ AppBearerAuth: [] }],
+        parameters: [
+          activeRoleHeaderParam,
+          { name: 'bookingId', in: 'path', required: true, schema: { type: 'integer', minimum: 1 } },
+          { name: 'afterId', in: 'query', schema: { type: 'integer', minimum: 1 }, description: 'Not together with beforeId' },
+          { name: 'beforeId', in: 'query', schema: { type: 'integer', minimum: 1 } },
+          { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 } },
+        ],
+        responses: {
+          200: { description: '`{ items: [{ id, isMine, body, createdAt }], hasMore, canSend, unreadCount, otherLastReadAt }`. `body` is null when the sender deleted their account.' },
+          400: errorRef('Validation error'),
+          ...commonAuthErrors,
+          403: errorRef('SERVICE_PROVIDER role required'),
+          404: errorRef('BOOKING_NOT_FOUND'),
+          429: dedicatedLimitError('Too many chat requests. Please wait a moment and try again.'),
+        },
+      },
+      post: {
+        tags: ['Service Bookings'],
+        summary: 'Send a chat message (provider)',
+        description: 'Text only. The other side gets a push of type `BOOKING_MESSAGE` without the text.\n\nRate limit: 20 messages / minute per user, counted instead of the general limit.',
+        security: [{ AppBearerAuth: [] }],
+        parameters: [activeRoleHeaderParam, { name: 'bookingId', in: 'path', required: true, schema: { type: 'integer', minimum: 1 } }],
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: { type: 'object', required: ['body'], additionalProperties: false, properties: { body: { type: 'string', minLength: 1, maxLength: 1000 } } }, example: { body: 'Which floor is it?' } } },
+        },
+        responses: {
+          201: { description: '`{ message: { id, isMine, body, createdAt } }`' },
+          400: errorRef('Validation error'),
+          ...commonAuthErrors,
+          403: errorRef('SERVICE_PROVIDER role required'),
+          404: errorRef('BOOKING_NOT_FOUND'),
+          409: errorRef('CHAT_CLOSED'),
+          429: dedicatedLimitError('You are sending messages too fast. Please wait a moment and try again.'),
+        },
+      },
+    },
+    '/api/provider/bookings/{bookingId}/messages/read': {
+      post: {
+        tags: ['Service Bookings'],
+        summary: 'Mark chat messages as read (provider)',
+        description: 'Everything up to `messageId`, the newest message on the screen. Shares the limit of reading messages.',
+        security: [{ AppBearerAuth: [] }],
+        parameters: [activeRoleHeaderParam, { name: 'bookingId', in: 'path', required: true, schema: { type: 'integer', minimum: 1 } }],
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: { type: 'object', required: ['messageId'], additionalProperties: false, properties: { messageId: { type: 'integer', minimum: 1 } } }, example: { messageId: 87 } } },
+        },
+        responses: {
+          200: { description: '`{ unreadCount }`' },
+          400: errorRef('Validation error'),
+          ...commonAuthErrors,
+          403: errorRef('SERVICE_PROVIDER role required'),
+          404: errorRef('BOOKING_NOT_FOUND or MESSAGE_NOT_FOUND'),
+          429: dedicatedLimitError('Too many chat requests. Please wait a moment and try again.'),
+        },
+      },
+    },
+    '/api/provider/working-hours': {
+      get: {
+        tags: ['Service Bookings'],
+        summary: 'Own weekly working hours',
+        description: 'India time. `anyTime: true` when nothing is set.',
+        security: [{ AppBearerAuth: [] }],
+        parameters: [activeRoleHeaderParam],
+        responses: {
+          200: { description: '`{ timeZone, anyTime, days: [{ weekday, start, end }] }`' },
+          400: errorRef('Validation error'),
+          ...commonAuthErrors,
+          403: errorRef('SERVICE_PROVIDER role required'),
+          404: errorRef('Not found'),
+        },
+      },
+      put: {
+        tags: ['Service Bookings'],
+        summary: 'Replace the weekly working hours',
+        description: 'The whole week is replaced: a weekday left out is a day off, an empty list means bookable at any time. Existing bookings are not changed.',
+        security: [{ AppBearerAuth: [] }],
+        parameters: [activeRoleHeaderParam],
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: { type: 'object', required: ['days'], additionalProperties: false, properties: { days: { type: 'array', maxItems: 7, items: { type: 'object', required: ['weekday', 'start', 'end'], properties: { weekday: { type: 'integer', minimum: 0, maximum: 6, description: '0 = Sunday' }, start: { type: 'string', example: '09:00' }, end: { type: 'string', example: '18:00' } } } } } }, example: { days: [{ weekday: 1, start: '09:00', end: '18:00' }] } } },
+        },
+        responses: {
+          200: { description: 'The saved hours (as GET)' },
+          400: errorRef('Validation error'),
+          ...commonAuthErrors,
+          403: errorRef('SERVICE_PROVIDER role required'),
+          404: errorRef('Not found'),
+        },
+      },
+    },
+    '/api/providers/{publicId}/available-times': {
+      get: {
+        tags: ['Service Bookings'],
+        summary: 'Free start times of a provider on one day',
+        description: 'Within the working hours and the booking window, `slotMinutes` apart from accepted bookings. Another customer can still be faster: booking answers 409 SLOT_UNAVAILABLE then.',
+        security: [{ AppBearerAuth: [] }],
+        parameters: [
+          { name: 'publicId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+          { name: 'date', in: 'query', required: true, schema: { type: 'string', format: 'date' }, description: 'India date' },
+        ],
+        responses: {
+          200: { description: '`{ date, dayOff, times: [ISO date-time] }`' },
+          400: errorRef('Validation error'),
+          ...commonAuthErrors,
+          403: errorRef('Account suspended or pending'),
+          404: errorRef('Not found'),
+        },
+      },
+    },
     '/api/admin/settings/discovery': {
       get: {
         tags: ['Admin Discovery Settings'],
@@ -3600,6 +4081,141 @@ const buildBaseSpec = () => ({
           ...commonAuthErrors,
           403: errorRef('services.approve permission required', { success: false, message: 'You do not have permission to perform this action', code: 'PERMISSION_DENIED' }),
           404: errorRef('Booking not found', { success: false, message: 'Booking not found', code: 'BOOKING_NOT_FOUND' }),
+        },
+      },
+    },
+    '/api/admin/service-bookings/{bookingId}/cancel': {
+      post: {
+        tags: ['Admin Service Bookings'],
+        summary: 'Cancel a REQUESTED, ACCEPTED or IN_PROGRESS booking (services.approve)',
+        description: '`cancelledBy` becomes `ADMIN`. Audited as SERVICE_BOOKING_CANCELLED.',
+        security: [{ AdminBearerAuth: [] }],
+        parameters: [{ name: 'bookingId', in: 'path', required: true, schema: { type: 'integer', minimum: 1 } }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: { type: 'object', required: ['reason'], additionalProperties: false, properties: { reason: { type: 'string', minLength: 5, maxLength: 500 } } },
+              example: { reason: 'The provider did not arrive' },
+            },
+          },
+        },
+        responses: {
+          200: { description: 'The updated booking detail (same data as GET /api/admin/service-bookings/{bookingId})' },
+          400: errorRef('Invalid id or missing reason'),
+          ...commonAuthErrors,
+          403: errorRef('services.approve permission required', { success: false, message: 'You do not have permission to perform this action', code: 'PERMISSION_DENIED' }),
+          404: errorRef('Booking not found', { success: false, message: 'Booking not found', code: 'BOOKING_NOT_FOUND' }),
+          409: errorRef('INVALID_BOOKING_TRANSITION or BOOKING_STATUS_CHANGED'),
+        },
+      },
+    },
+    '/api/admin/service-bookings/{bookingId}/complete': {
+      post: {
+        tags: ['Admin Service Bookings'],
+        summary: 'Complete an ACCEPTED or IN_PROGRESS booking with the final amount (services.approve)',
+        description: 'For work that was done but not finished in the app. Audited as SERVICE_BOOKING_COMPLETED.',
+        security: [{ AdminBearerAuth: [] }],
+        parameters: [{ name: 'bookingId', in: 'path', required: true, schema: { type: 'integer', minimum: 1 } }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['reason'],
+                additionalProperties: false,
+                properties: {
+                  finalAmount: { oneOf: [{ type: 'number', minimum: 0 }, { type: 'string' }], description: 'More than 0; for a FREE service 0 or left out' },
+                  reason: { type: 'string', minLength: 5, maxLength: 500 },
+                },
+              },
+              example: { finalAmount: 650, reason: 'Work done; the provider had no internet' },
+            },
+          },
+        },
+        responses: {
+          200: { description: 'The updated booking detail (same data as GET /api/admin/service-bookings/{bookingId})' },
+          400: errorRef('Invalid input, or INVALID_FINAL_AMOUNT'),
+          ...commonAuthErrors,
+          403: errorRef('services.approve permission required', { success: false, message: 'You do not have permission to perform this action', code: 'PERMISSION_DENIED' }),
+          404: errorRef('Booking not found', { success: false, message: 'Booking not found', code: 'BOOKING_NOT_FOUND' }),
+          409: errorRef('INVALID_BOOKING_TRANSITION or BOOKING_STATUS_CHANGED'),
+        },
+      },
+    },
+    '/api/admin/service-bookings/{bookingId}/final-amount': {
+      patch: {
+        tags: ['Admin Service Bookings'],
+        summary: 'Correct the final amount of a COMPLETED booking (services.approve)',
+        description: 'The old and new amounts are kept in the event and the audit log (SERVICE_BOOKING_AMOUNT_CORRECTED).',
+        security: [{ AdminBearerAuth: [] }],
+        parameters: [{ name: 'bookingId', in: 'path', required: true, schema: { type: 'integer', minimum: 1 } }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['reason'],
+                additionalProperties: false,
+                properties: {
+                  finalAmount: { oneOf: [{ type: 'number', minimum: 0 }, { type: 'string' }], description: 'More than 0; for a FREE service 0 or left out' },
+                  reason: { type: 'string', minLength: 5, maxLength: 500 },
+                },
+              },
+              example: { finalAmount: 560, reason: 'The provider typed 650 by mistake' },
+            },
+          },
+        },
+        responses: {
+          200: { description: 'The updated booking detail (same data as GET /api/admin/service-bookings/{bookingId})' },
+          400: errorRef('Invalid input, or INVALID_FINAL_AMOUNT'),
+          ...commonAuthErrors,
+          403: errorRef('services.approve permission required', { success: false, message: 'You do not have permission to perform this action', code: 'PERMISSION_DENIED' }),
+          404: errorRef('Booking not found', { success: false, message: 'Booking not found', code: 'BOOKING_NOT_FOUND' }),
+          409: errorRef('INVALID_BOOKING_TRANSITION or BOOKING_STATUS_CHANGED'),
+        },
+      },
+    },
+    '/api/admin/service-bookings/{bookingId}/resolve-dispute': {
+      post: {
+        tags: ['Admin Service Bookings'],
+        summary: 'Settle a complaint (DISPUTED -> COMPLETED, services.approve)',
+        description: '`finalAmount` is optional: leave it out to keep the amount; 0 is allowed. A recorded cash payment is not changed. Audited as SERVICE_BOOKING_DISPUTE_RESOLVED.',
+        security: [{ AdminBearerAuth: [] }],
+        parameters: [{ name: 'bookingId', in: 'path', required: true, schema: { type: 'integer', minimum: 1 } }],
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: { type: 'object', required: ['reason'], additionalProperties: false, properties: { finalAmount: { oneOf: [{ type: 'number', minimum: 0 }, { type: 'string' }] }, reason: { type: 'string', minLength: 5, maxLength: 500 } } }, example: { reason: 'The provider repaired it again for free' } } },
+        },
+        responses: {
+          200: { description: 'The updated booking detail' },
+          400: errorRef('Validation error'),
+          ...commonAuthErrors,
+          403: errorRef('services.approve permission required'),
+          404: errorRef('Not found'),
+          409: errorRef('INVALID_BOOKING_TRANSITION or BOOKING_STATUS_CHANGED'),
+        },
+      },
+    },
+    '/api/admin/service-bookings/{bookingId}/review': {
+      delete: {
+        tags: ['Admin Service Bookings'],
+        summary: 'Remove an abusive review (services.approve)',
+        description: 'Deletes the review and recalculates the provider rating. The customer cannot review the booking again. The text is kept in the audit log (SERVICE_BOOKING_REVIEW_REMOVED).',
+        security: [{ AdminBearerAuth: [] }],
+        parameters: [{ name: 'bookingId', in: 'path', required: true, schema: { type: 'integer', minimum: 1 } }],
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: { type: 'object', required: ['reason'], additionalProperties: false, properties: { reason: { type: 'string', minLength: 5, maxLength: 500 } } }, example: { reason: 'Abusive language' } } },
+        },
+        responses: {
+          200: { description: 'The updated booking detail' },
+          400: errorRef('Validation error'),
+          ...commonAuthErrors,
+          403: errorRef('services.approve permission required'),
+          404: errorRef('Not found'),
         },
       },
     },

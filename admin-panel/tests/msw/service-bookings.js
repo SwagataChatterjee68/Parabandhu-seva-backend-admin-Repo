@@ -94,10 +94,19 @@ export const BOOKING_DETAIL = {
 /**
  * In-memory stand-in for GET /api/admin/service-bookings and /:bookingId.
  * Records every list query so tests can check what the page asked for.
- * @param {{ items?: object[], listError?: object, detail?: object, detailError?: object }} [opts]
+ * @param {{ items?: object[], listError?: object, detail?: object, detailError?: object, actionError?: object }} [opts]
  */
-export function serviceBookingsBackend({ items = BOOKING_ITEMS, listError = null, detail = BOOKING_DETAIL, detailError = null } = {}) {
-  const calls = { list: [], detail: [] };
+export function serviceBookingsBackend({ items = BOOKING_ITEMS, listError = null, detail = BOOKING_DETAIL, detailError = null, actionError = null } = {}) {
+  const calls = { list: [], detail: [], actions: [] };
+  let current = detail;
+  const answer = (action, change) => async ({ request, params }) => {
+    const body = await request.json();
+    calls.actions.push({ action, bookingId: params.bookingId, body });
+    if (actionError) return HttpResponse.json(actionError.body, { status: actionError.status });
+    current = { ...current, booking: { ...current.booking, ...change(body) } };
+    return HttpResponse.json({ success: true, message: "OK", data: current });
+  };
+  const completed = (body) => ({ status: "COMPLETED", pricing: { ...current.booking.pricing, finalAmount: body.finalAmount } });
   const handlers = [
     http.get(`${API}/admin/service-bookings`, ({ request }) => {
       const query = Object.fromEntries(new URL(request.url).searchParams.entries());
@@ -122,8 +131,13 @@ export function serviceBookingsBackend({ items = BOOKING_ITEMS, listError = null
     http.get(`${API}/admin/service-bookings/:bookingId`, ({ params }) => {
       calls.detail.push(params.bookingId);
       if (detailError) return HttpResponse.json(detailError.body, { status: detailError.status });
-      return HttpResponse.json({ success: true, message: "Service booking", data: detail });
+      return HttpResponse.json({ success: true, message: "Service booking", data: current });
     }),
+    http.post(`${API}/admin/service-bookings/:bookingId/cancel`, answer("cancel", (body) => ({ status: "CANCELLED", cancelledBy: "ADMIN", statusReason: body.reason }))),
+    http.post(`${API}/admin/service-bookings/:bookingId/complete`, answer("complete", completed)),
+    http.patch(`${API}/admin/service-bookings/:bookingId/final-amount`, answer("final-amount", completed)),
+    http.post(`${API}/admin/service-bookings/:bookingId/resolve-dispute`, answer("resolve-dispute", completed)),
+    http.delete(`${API}/admin/service-bookings/:bookingId/review`, answer("remove-review", () => ({ review: null }))),
     http.get(`${API}/admin/services`, () =>
       HttpResponse.json({
         success: true,

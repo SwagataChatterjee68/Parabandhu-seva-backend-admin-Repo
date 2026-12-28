@@ -80,9 +80,20 @@ router.post('/availability/heartbeat', validate({ body: emptyBody }), controller
 const bookingId = { params: bookingValidators.bookingParams };
 router.get('/bookings', validate({ query: bookingValidators.bookingListQuery }), bookingController.listProviderBookings);
 router.get('/bookings/:bookingId', validate({ ...bookingId, query: bookingValidators.emptyQuery }), bookingController.getProviderBooking);
-router.post('/bookings/:bookingId/accept', validate({ ...bookingId, body: bookingValidators.emptyBody }), bookingController.acceptBooking);
+router.post('/bookings/:bookingId/accept', validate({ ...bookingId, body: bookingValidators.acceptBookingBody }), bookingController.acceptBooking);
 router.post('/bookings/:bookingId/reject', validate({ ...bookingId, body: bookingValidators.rejectBookingBody }), bookingController.rejectBooking);
 router.post('/bookings/:bookingId/start', validate({ ...bookingId, body: bookingValidators.emptyBody }), bookingController.startBooking);
 router.post('/bookings/:bookingId/progress', validate({ ...bookingId, body: bookingValidators.progressBookingBody }), bookingController.updateBookingProgress);
+router.post('/bookings/:bookingId/complete', validate({ ...bookingId, body: bookingValidators.completeBookingBody }), bookingController.completeBooking);
+router.post('/bookings/:bookingId/cancel', validate({ ...bookingId, body: bookingValidators.providerCancelBookingBody }), bookingController.cancelProviderBooking);
+router.post('/bookings/:bookingId/quote', validate({ ...bookingId, body: bookingValidators.quoteBody }), bookingController.sendQuote);
+router.post('/bookings/:bookingId/cash-received', validate({ ...bookingId, body: bookingValidators.emptyBody }), bookingController.markCashReceived);
+// Chat of a booking. Own per-user limits (read 60/min, send 20/min; rateLimiters.js).
+router.get('/bookings/:bookingId/messages', validate({ ...bookingId, query: bookingValidators.messageListQuery }), bookingController.providerChat.list);
+router.post('/bookings/:bookingId/messages', validate({ ...bookingId, body: bookingValidators.sendMessageBody }), bookingController.providerChat.send);
+router.post('/bookings/:bookingId/messages/read', validate({ ...bookingId, body: bookingValidators.readMessagesBody }), bookingController.providerChat.read);
+router.get('/working-hours', validate({ query: bookingValidators.emptyQuery }), bookingController.getWorkingHours);
+router.put('/working-hours', validate({ body: bookingValidators.workingHoursBody }), bookingController.saveWorkingHours);
+router.get('/cash-summary', validate({ query: bookingValidators.cashSummaryQuery }), bookingController.getCashSummary);
 
 module.exports = router;

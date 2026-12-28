@@ -121,6 +121,11 @@ const config = {
     // one every 30-120 s (at most 2 / minute), so 6 / minute leaves room for retries.
     heartbeatWindowMs: toStrictInt(process.env.RATE_LIMIT_HEARTBEAT_WINDOW_MS, 60 * 1000),
     heartbeatMax: toStrictInt(process.env.RATE_LIMIT_HEARTBEAT_MAX, 6),
+    // Booking chat: reading (polling, mark as read) and sending.
+    chatReadWindowMs: toStrictInt(process.env.RATE_LIMIT_CHAT_READ_WINDOW_MS, 60 * 1000),
+    chatReadMax: toStrictInt(process.env.RATE_LIMIT_CHAT_READ_MAX, 60),
+    chatSendWindowMs: toStrictInt(process.env.RATE_LIMIT_CHAT_SEND_WINDOW_MS, 60 * 1000),
+    chatSendMax: toStrictInt(process.env.RATE_LIMIT_CHAT_SEND_MAX, 20),
     // Reserved for future OTP / password-reset endpoints (not implemented yet).
     otpWindowMs: toInt(process.env.RATE_LIMIT_OTP_WINDOW_MS, 10 * 60 * 1000),
     otpMax: toInt(process.env.RATE_LIMIT_OTP_MAX, 3),
@@ -171,6 +176,10 @@ const BOUNDED_RATE_LIMITS = [
   ['availabilityWriteWindowMs', 'RATE_LIMIT_AVAILABILITY_WRITE_WINDOW_MS', 'windowMs'],
   ['heartbeatMax', 'RATE_LIMIT_HEARTBEAT_MAX', 'count'],
   ['heartbeatWindowMs', 'RATE_LIMIT_HEARTBEAT_WINDOW_MS', 'windowMs'],
+  ['chatReadMax', 'RATE_LIMIT_CHAT_READ_MAX', 'count'],
+  ['chatReadWindowMs', 'RATE_LIMIT_CHAT_READ_WINDOW_MS', 'windowMs'],
+  ['chatSendMax', 'RATE_LIMIT_CHAT_SEND_MAX', 'count'],
+  ['chatSendWindowMs', 'RATE_LIMIT_CHAT_SEND_WINDOW_MS', 'windowMs'],
 ];
 
 // Names only (never values) of rate-limit settings outside their bounds.

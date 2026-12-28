@@ -21,6 +21,7 @@ const SAFE_TEST_FILES = [
   'tests/discovery.test.js', // Phase 6.4: public catalog, service areas, discovery settings/radius/geo/ranking (mocked Prisma)
   'tests/customerAddresses.test.js', // Phase 6.7: saved addresses + saved-address discovery (in-memory Prisma, stubbed login)
   'tests/serviceBookings.test.js', // Phase 6.8: service bookings (in-memory Prisma with locks/rollback, stubbed login)
+  'tests/push.test.js', // push notifications to a user's devices + device registration (in-memory Prisma, stubbed login)
   'tests/adminServiceBookings.test.js', // Phase 6.8A: admin booking list/detail + booking settings (in-memory Prisma, stubbed admin login)
   'tests/providerCoverage.test.js', // Phase 6.9: provider coverage, coverage settings, approval radius checks (in-memory Prisma / mocked mysql2, stubbed logins)
   'tests/adminProviderCoverage.test.js', // Phase 6.11: Admin provider coverage overview + listings provider filter (in-memory read-only Prisma, stubbed admin login)

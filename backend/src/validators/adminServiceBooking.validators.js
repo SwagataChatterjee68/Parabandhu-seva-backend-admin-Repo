@@ -1,17 +1,20 @@
-// Validation for the Admin service booking APIs (Phase 6.8A). Read-only booking views
-// plus the booking cancellation setting.
+// Validation for the Admin service booking APIs (Phase 6.8A): booking views, support
+// actions and the booking cancellation setting.
 //
 //   GET /api/admin/service-bookings
 //     page, pageSize (max 50), search (booking code, customer or provider name),
 //     status, servicePublicId (catalog service), fromDate / toDate (scheduled date),
 //     sortBy (createdAt | scheduledAt), sortOrder (asc | desc)
 //   GET /api/admin/service-bookings/:bookingId
+//   POST  /api/admin/service-bookings/:bookingId/cancel        { reason }
+//   POST  /api/admin/service-bookings/:bookingId/complete      { finalAmount, reason }
+//   PATCH /api/admin/service-bookings/:bookingId/final-amount  { finalAmount, reason }
 //   PUT /api/admin/settings/service-booking   { cancelCutoffMinutes, expectedVersion }
 //
 // fromDate / toDate: a calendar date (YYYY-MM-DD, India time: the whole day from
 // 00:00 to 23:59:59 +05:30) or an ISO 8601 date-time with a time zone.
 const { z } = require('./common');
-const { numericId } = require('./adminService.validators');
+const { numericId, optionalPrice } = require('./adminService.validators');
 const { BOOKING_STATUSES, MAX_PAGE_SIZE } = require('./serviceBooking.validators');
 const { SETTING_LIMITS } = require('../services/serviceBooking.rules');
 
@@ -71,6 +74,16 @@ const adminBookingListQuery = z
 
 const adminBookingParams = z.strictObject({ bookingId: numericId });
 
+const actionReason = z
+  .string({ error: 'reason is required' })
+  .trim()
+  .min(5, 'Write a reason (at least 5 characters)')
+  .max(500, 'reason is too long (max 500 characters)');
+const adminCancelBookingBody = z.strictObject({ reason: actionReason });
+//   POST   .../resolve-dispute { reason, finalAmount? }   DELETE .../review { reason }
+// finalAmount is required except for a FREE booking (the service checks this).
+const adminBookingAmountBody = z.strictObject({ finalAmount: optionalPrice, reason: actionReason });
+
 const [CUTOFF_MIN, CUTOFF_MAX] = SETTING_LIMITS.cancelCutoffMinutes;
 
 // Only the accepted-booking cancellation cutoff can be changed here. expectedVersion is
@@ -86,4 +99,4 @@ const bookingSettingsBody = z.strictObject({
     .regex(/^[a-f0-9]{16}$|^default$/, 'expectedVersion is not valid'),
 });
 
-module.exports = { adminBookingListQuery, adminBookingParams, bookingSettingsBody };
+module.exports = { adminBookingListQuery, adminBookingParams, adminCancelBookingBody, adminBookingAmountBody, bookingSettingsBody };

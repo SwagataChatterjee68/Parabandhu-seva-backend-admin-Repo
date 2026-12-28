@@ -35,5 +35,14 @@ router.post(
   validate({ params: bookingValidators.bookingParams, body: bookingValidators.cancelBookingBody }),
   bookingController.cancelBooking
 );
+const bookingId = { params: bookingValidators.bookingParams };
+router.post('/bookings/:bookingId/reschedule', validate({ ...bookingId, body: bookingValidators.rescheduleBookingBody }), bookingController.rescheduleBooking);
+router.post('/bookings/:bookingId/quote-decision', validate({ ...bookingId, body: bookingValidators.quoteDecisionBody }), bookingController.decideQuote);
+router.post('/bookings/:bookingId/review', validate({ ...bookingId, body: bookingValidators.reviewBookingBody }), bookingController.reviewBooking);
+router.post('/bookings/:bookingId/dispute', validate({ ...bookingId, body: bookingValidators.disputeBookingBody }), bookingController.disputeBooking);
+// Chat of a booking. Own per-user limits (read 60/min, send 20/min; rateLimiters.js).
+router.get('/bookings/:bookingId/messages', validate({ ...bookingId, query: bookingValidators.messageListQuery }), bookingController.customerChat.list);
+router.post('/bookings/:bookingId/messages', validate({ ...bookingId, body: bookingValidators.sendMessageBody }), bookingController.customerChat.send);
+router.post('/bookings/:bookingId/messages/read', validate({ ...bookingId, body: bookingValidators.readMessagesBody }), bookingController.customerChat.read);
 
 module.exports = router;

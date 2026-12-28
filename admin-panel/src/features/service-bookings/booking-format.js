@@ -4,7 +4,7 @@
  */
 
 export const PAGE_TITLE = "Service Bookings";
-export const PAGE_DESCRIPTION = "Follow every service booking: who booked what, when, at which address, and what happened to it. Read-only.";
+export const PAGE_DESCRIPTION = "Follow every service booking: who booked what, when, at which address, and what happened to it.";
 export const PAGE_HREF = "/dashboard/service-bookings";
 
 export const BOOKING_STATUSES = ["REQUESTED", "ACCEPTED", "REJECTED", "IN_PROGRESS", "COMPLETED", "CANCELLED", "DISPUTED"];
@@ -127,11 +127,47 @@ export function providerName(provider) {
   return provider.displayName || provider.fullName || "—";
 }
 
+/** Support actions the backend accepts for a status. */
+const ACTIONS_BY_STATUS = {
+  REQUESTED: ["cancel"],
+  ACCEPTED: ["complete", "cancel"],
+  IN_PROGRESS: ["complete", "cancel"],
+  COMPLETED: ["correctAmount"],
+  DISPUTED: ["resolveDispute"],
+};
+export function bookingActionsFor(booking) {
+  const actions = (ACTIONS_BY_STATUS[booking.status] ?? [])
+    // A free service is always 0, so there is no amount to correct.
+    .filter((key) => !(key === "correctAmount" && booking.pricing?.pricingModel === "FREE"));
+  return booking.review ? [...actions, "removeReview"] : actions;
+}
+
+/** Same rule as the backend: more than 0 (or 0 with allowZero), at most 2 decimals. Returns an error text or null. */
+export function checkFinalAmount(value, { allowZero = false } = {}) {
+  const text = String(value ?? "").trim();
+  if (!/^\d{1,10}(\.\d{1,2})?$/.test(text) || (Number(text) <= 0 && !allowZero)) return allowZero ? "Enter an amount, e.g. 650 or 0" : "Enter an amount more than 0, e.g. 650 or 650.50";
+  return null;
+}
+
 const EVENT_LABELS = {
   BOOKING_CREATED: "Booking requested",
   BOOKING_ACCEPTED: "Accepted by provider",
   BOOKING_REJECTED: "Rejected by provider",
+  BOOKING_STARTED: "Work started",
+  BOOKING_PROGRESS_UPDATED: "Progress update",
+  BOOKING_COMPLETED: "Work completed",
   BOOKING_CANCELLED: "Cancelled",
+  BOOKING_AMOUNT_CORRECTED: "Final amount corrected",
+  BOOKING_RESCHEDULED: "Time changed by customer",
+  BOOKING_QUOTE_SENT: "Price offered by provider",
+  BOOKING_QUOTE_ACCEPTED: "Price accepted by customer",
+  BOOKING_QUOTE_REJECTED: "Price refused by customer",
+  BOOKING_CASH_RECEIVED: "Cash received by provider",
+  BOOKING_REVIEWED: "Reviewed by customer",
+  BOOKING_REVIEW_REMOVED: "Review removed",
+  BOOKING_DISPUTED: "Complaint from customer",
+  BOOKING_DISPUTE_RESOLVED: "Complaint settled",
+  BOOKING_CHAT_STARTED: "Chat started",
 };
 export const eventLabel = (eventType) =>
   EVENT_LABELS[eventType] ?? String(eventType ?? "").replace(/^BOOKING_/, "").replace(/_/g, " ").toLowerCase().replace(/^./, (c) => c.toUpperCase());

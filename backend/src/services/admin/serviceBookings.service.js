@@ -1,7 +1,5 @@
-// Admin service bookings (Phase 6.8A): READ-ONLY list and detail.
-//
-// No admin action changes a booking here (no accept / reject / cancel / complete, no
-// price or provider change), and snapshots are only read, never rewritten.
+// Admin service bookings (Phase 6.8A): list and detail. This file only reads; the admin
+// actions are in bookingActions.service.js. Snapshots are never rewritten.
 //
 // Personal information is kept to what an admin needs to follow up a booking:
 //   * customer / provider: public id, name and account / verification status. No account
@@ -12,7 +10,8 @@
 const { getPrisma } = require('../../config/prisma');
 const ApiError = require('../../utils/ApiError');
 const { BOOKING_STATUSES } = require('../../validators/serviceBooking.validators');
-const { parseJson, money } = require('../serviceBooking.rules');
+const { parseJson, money, paymentView, reviewView } = require('../serviceBooking.rules');
+const { loadPayments, loadReview } = require('../serviceBooking.service');
 
 const iso = (d) => (d instanceof Date ? d.toISOString() : d ? new Date(d).toISOString() : null);
 const numOrNull = (v) => (v === null || v === undefined || v === '' || Number.isNaN(Number(v)) ? null : Number(v));
@@ -215,6 +214,7 @@ const get = async ({ bookingId }, deps = {}) => {
           toStatus: true,
           actorRole: true,
           reason: true,
+          metadata: true, // only to find the review; never returned
           createdAt: true,
           actorUser: { select: { publicId: true, fullName: true, deletedAt: true } },
         },
@@ -225,6 +225,7 @@ const get = async ({ bookingId }, deps = {}) => {
 
   const serviceSnap = parseJson(row.serviceSnapshot);
   const customer = personView(row.customer);
+  const [payments, review] = await Promise.all([loadPayments(prisma, [row]), loadReview(prisma, row.events)]);
   return {
     booking: {
       ...toListItem(row),
@@ -234,6 +235,8 @@ const get = async ({ bookingId }, deps = {}) => {
       cancelledAt: iso(row.cancelledAt),
       cancelledBy: row.cancelledBy ?? null,
       customerNote: row.customerNote ?? null,
+      payment: paymentView(row, payments.get(row.id)),
+      review: reviewView(review),
     },
     serviceSnapshot: serviceSnapshotView(serviceSnap),
     addressSnapshot: addressSnapshotView(parseJson(row.addressSnapshot)),

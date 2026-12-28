@@ -1,5 +1,6 @@
 const { z, newPassword, existingPassword, fullName, roleKey } = require('./common');
 const { googleLoginBody } = require('./auth.validators');
+const { numericId } = require('./adminService.validators');
 
 const nullableText = (max) => z.string().trim().max(max).nullable();
 
@@ -62,4 +63,16 @@ const roleRequestBody = z.strictObject({
 
 const roleKeyParams = z.strictObject({ roleKey });
 
-module.exports = { updateMeBody, changePasswordBody, deleteAccountBody, roleRequestBody, roleKeyParams };
+// The FCM registration token of this app installation.
+const registerDeviceBody = z.strictObject({
+  deviceToken: z
+    .string({ error: 'deviceToken is required' })
+    .trim()
+    .min(20, 'deviceToken is not valid')
+    .max(512, 'deviceToken is too long')
+    .regex(/^[\x21-\x7E]+$/, 'deviceToken is not valid'),
+  deviceType: z.enum(['ANDROID', 'IOS', 'WEB'], { error: 'deviceType must be ANDROID, IOS or WEB' }),
+});
+const deviceParams = z.strictObject({ deviceId: numericId });
+
+module.exports = { updateMeBody, changePasswordBody, deleteAccountBody, roleRequestBody, roleKeyParams, registerDeviceBody, deviceParams };

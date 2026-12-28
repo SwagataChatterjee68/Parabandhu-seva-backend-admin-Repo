@@ -212,6 +212,13 @@ All require `Authorization: Bearer <appAccessToken>` and `CUSTOMER` role.
   - Body: `{ "reason"?: string (max 500) }`
   - `200 { booking, alreadyCancelled }`
   - Errors: `409 CANCELLATION_WINDOW_CLOSED` (after `cancelCutoffMinutes` on `ACCEPTED`), `409 INVALID_BOOKING_TRANSITION` (e.g. `REJECTED` or `COMPLETED`).
+- `POST /api/customer/bookings/:bookingId/reschedule` (`{ "scheduledAt": ISO with offset }`) → `200 { booking }`, back to `REQUESTED`. Show when `canReschedule`. `409 SLOT_UNAVAILABLE`: ask for another time (also possible when booking).
+- `POST /api/customer/bookings/:bookingId/review` (`{ "rating": 1..5, "comment"?: string (max 1000) }`) → `201 { booking }`. Show when `canReview` (detail only).
+- `POST /api/customer/bookings/:bookingId/dispute` (`{ "reason": string (10..500) }`) → `200 { booking }` (`DISPUTED`). Show "Report a problem" when `canDispute` (detail only).
+- `GET /api/providers/:providerPublicId/reviews` (`page`, `pageSize`) → `200 { items: [{ id, rating, comment, reviewerName, createdAt }], summary: { average, count }, pagination }`
+- `GET /api/providers/:providerPublicId/available-times?date=YYYY-MM-DD` → `200 { date, dayOff, times: [ISO] }`. Show these as the time choices. Booking or moving outside the hours → `409 OUTSIDE_WORKING_HOURS`.
+- `POST /api/customer/bookings/:bookingId/quote-decision` (`{ "quoteId": booking.quote.id, "decision": "ACCEPT" | "REJECT" }`) → `200 { booking }`. Show when `canDecideQuote` (detail only).
+- `booking.payment`: `null`, or `{ method: "CASH", status: "PENDING" | "PAID", amount, paidAt }`.
 
 ---
 
@@ -246,8 +253,33 @@ All `/api/provider/*` endpoints require `Authorization: Bearer <appAccessToken>`
 ### 6. Provider Bookings
 - `GET /api/provider/bookings` (`status?`, `scheduledFrom?`, `scheduledTo?`, `page`, `pageSize`) → `200 { items, pagination }`
 - `GET /api/provider/bookings/:bookingId` → `200 { booking }` (`404 BOOKING_NOT_FOUND` for another provider's booking)
-- `POST /api/provider/bookings/:bookingId/accept` (empty body `{}`) → `200 { booking }` (`REQUESTED` → `ACCEPTED`; reveals full customer address & phone)
+- `POST /api/provider/bookings/:bookingId/accept` (`{ "scheduledAt": <the time shown> }`, recommended; `409 BOOKING_STATUS_CHANGED` when the customer moved it: reload) → `200 { booking }` (`REQUESTED` → `ACCEPTED`; `409 SLOT_UNAVAILABLE` when another accepted booking is within 60 minutes; reveals full customer address & phone)
 - `POST /api/provider/bookings/:bookingId/reject` (`{ "reason"?: string (max 500) }`) → `200 { booking }` (`REQUESTED` → `REJECTED`)
+- `POST /api/provider/bookings/:bookingId/start` (empty body `{}`) → `200 { booking }` (`ACCEPTED` → `IN_PROGRESS`)
+- `POST /api/provider/bookings/:bookingId/progress` (`{ "note": string (1..500) }`) → `200 { booking }` (stays `IN_PROGRESS`)
+- `POST /api/provider/bookings/:bookingId/complete` (`{ "finalAmount": number, "note"?: string (max 500) }`) → `200 { booking }` (`IN_PROGRESS` → `COMPLETED`; `finalAmount` > 0, or 0 / left out for `FREE`; else `400 INVALID_FINAL_AMOUNT`; only an admin can correct it later; paid in cash)
+- `POST /api/provider/bookings/:bookingId/cancel` (`{ "reason": string (1..500) }`) → `200 { booking }` (`ACCEPTED` → `CANCELLED`)
+- `POST /api/provider/bookings/:bookingId/cash-received` (empty body `{}`) → `200 { booking, alreadyReceived }`. Show "Cash received" when `canMarkCashReceived`.
+- `POST /api/provider/bookings/:bookingId/quote` (`{ "amount": number, "details"?: string (max 500) }`) → `201 { booking }`. Show when `canSendQuote`. A `QUOTE` booking can be completed only after the customer accepted; a higher price needs a new quote.
+- `GET /api/provider/working-hours`, `PUT /api/provider/working-hours` (`{ "days": [{ "weekday": 0..6 (0 = Sunday), "start": "09:00", "end": "18:00" }] }`, India time, replaces the whole week; `[]` = any time)
+- `GET /api/provider/cash-summary` (`scheduledFrom?`, `scheduledTo?`) → `200 { currency, received: { bookings, amount }, pending: { bookings, amount } }`
+- Show buttons from `canAccept`, `canReject`, `canStart`, `canUpdateProgress`, `canComplete`, `canCancel`.
+
+### Booking Chat (customers and providers)
+The same three calls exist under `/api/customer/bookings/:bookingId` and `/api/provider/bookings/:bookingId`. Show the chat button when `canChat` or when messages exist; the badge is `unreadMessages` (both in the booking detail).
+- `GET .../messages` (`afterId?` or `beforeId?`, `limit?` default 50, max 100) → `200 { items: [{ id, isMine, body, createdAt }], hasMore, canSend, unreadCount, otherLastReadAt }`, oldest first. `body: null` = the sender deleted their account.
+  - Open the screen without a cursor; load older messages with `beforeId=<first id>`; poll with `afterId=<last id>` every 5 seconds while the screen is visible, and stop when it is not. While there are no messages yet, poll without a cursor.
+  - Hide the text field when `canSend` is false. An own message with `createdAt <= otherLastReadAt` was read.
+- `POST .../messages` (`{ "body": string (1..1000) }`) → `201 { message }`. `409 CHAT_CLOSED`: reload. After a timeout, poll before sending again: the message may have been saved.
+- `POST .../messages/read` (`{ "messageId": <newest shown id> }`) → `200 { unreadCount }`. Call only when a new message from the other side is shown.
+- Limits per user: 60 reads and 20 messages per minute (`429 RATE_LIMITED`, `retryAfterSeconds`).
+- Push: `data.type == 'BOOKING_MESSAGE'` with `bookingId` and `recipient`, channel `bookings`; open the chat. It is not in `GET /api/notifications`.
+
+### 7. Push Notifications (customers and providers)
+- `POST /api/users/me/devices` (`{ "deviceToken": "<FCM token>", "deviceType": "ANDROID" | "IOS" | "WEB" }`) → `200 { device: { id, deviceType, lastSeenAt } }`. Call after login, on app start and in `FirebaseMessaging.instance.onTokenRefresh`.
+- `DELETE /api/users/me/devices/:deviceId` → `200 { id, deleted: true }`. Call **before** logout.
+- Create the Android notification channel **`bookings`** (high importance).
+- On tap, open the booking from `data.bookingId` (a string): `data.recipient == 'PROVIDER'` → provider booking, `CUSTOMER` → customer booking. Types and texts are also in `GET /api/notifications`; see Notifications under Service Bookings in `API_DOCUMENTATION.md`.
 
 ---
 
@@ -267,9 +299,9 @@ All `/api/provider/*` endpoints require `Authorization: Bearer <appAccessToken>`
 - **Radius Expansion:** Omitting `radiusKm` auto-expands from initial radius (`30 km`) by step (`10 km`) up to max (`60 km`, ceiling `200 km`) until `minResultsBeforeExpand` providers are found. Passing `minDistanceKm` + `radiusKm` returns only the outer ring so Flutter can paginate/expand without duplicates.
 - **Booking Scheduling:** `scheduledAt` must be ISO 8601 with timezone offset, between `minLeadMinutes` (`30` min) and `maxAdvanceDays` (`30` days) from server time. Max `10` open `REQUESTED` bookings per customer. Self-booking is forbidden (`400 CANNOT_BOOK_OWN_SERVICE`).
 - **Pricing:** `FIXED` -> listing `basePrice`, `HOURLY` -> listing hourly rate, `FREE` -> `"0.00"`, `QUOTE` -> `null` (priceNote explains quote comes later).
-- **Statuses & Cancellation:** `REQUESTED`, `ACCEPTED`, `REJECTED`, `IN_PROGRESS`, `COMPLETED`, `CANCELLED`, `DISPUTED`. Customers can cancel `REQUESTED` anytime, and `ACCEPTED` up to `cancelCutoffMinutes` (`60` min) before `scheduledAt`.
+- **Statuses & Cancellation:** `REQUESTED`, `ACCEPTED`, `REJECTED`, `IN_PROGRESS`, `COMPLETED`, `CANCELLED`, `DISPUTED`. Customers can cancel `REQUESTED` anytime, and `ACCEPTED` up to `cancelCutoffMinutes` (`60` min) before `scheduledAt`. Providers can cancel `ACCEPTED` until they start the work.
 - **Idempotency:** Sending the same `idempotencyKey` (`8..64` chars) with the same booking parameters replays the existing booking (`200`, `created: false`); reusing it with different parameters returns `409 IDEMPOTENCY_KEY_CONFLICT`.
-- **Address Privacy:** Before `ACCEPTED`, providers receive only `customer.name` (first name only) and `area` (`locality`, `city`, `district`, `state`, `postalCode`, `countryCode`) with `address: null`. Full `address`, `latitude`, `longitude`, and `customer.phone` are returned only once `ACCEPTED`.
+- **Address Privacy:** Before `ACCEPTED`, providers receive only `customer.name` (first name only) and `area` (`locality`, `city`, `district`, `state`, `postalCode`, `countryCode`) with `address: null`. Full `address`, `latitude`, `longitude`, and `customer.phone` are returned only once `ACCEPTED`. In the same way the customer gets `provider.phone` only once `ACCEPTED` (`null` before, and after a cancellation).
 
 ---
 

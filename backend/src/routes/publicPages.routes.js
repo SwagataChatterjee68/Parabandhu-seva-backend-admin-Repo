@@ -70,6 +70,7 @@ const DELETE_ACCOUNT_BODY = `<h2>How to delete your account</h2>
 <li>Your name, phone number, email, password and photo</li>
 <li>Your profile, saved addresses, devices and Google sign-in link</li>
 <li>Notifications, saved jobs and job alerts</li>
+<li>The text of the chat messages you sent</li>
 <li>Contact details, messages and resume links in your job posts and applications</li>
 <li>Personal details in your partner profiles</li>
 </ul>

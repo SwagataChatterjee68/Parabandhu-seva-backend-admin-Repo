@@ -111,6 +111,7 @@ describe('Delete account', () => {
     }
     assert.deepEqual(user.params, ['Deleted user', 7]);
     for (const table of ['user_auth_identities', 'user_addresses', 'user_devices', 'user_roles']) assert.ok(find(new RegExp(`DELETE FROM ${table} `)), table);
+    assert.match(find(/UPDATE messages/).sql, /body = NULL/);
     const sessions = find(/UPDATE auth_sessions/);
     assert.deepEqual(sessions.params, ['ACCOUNT_DELETED', 7, null, null, null, null]);
     // The status that role policy uses for "suspended" (employers have REJECTED).

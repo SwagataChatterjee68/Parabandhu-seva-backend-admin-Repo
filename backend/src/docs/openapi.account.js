@@ -1,4 +1,4 @@
-// OpenAPI paths for account deletion and the privacy policy.
+// OpenAPI paths for push devices, account deletion and the privacy policy.
 // Merged into the main spec by src/docs/openapi.js.
 const json = (example) => ({ 'application/json': { example } });
 
@@ -21,6 +21,58 @@ const buildAccountDocs = ({ errorRef, commonAuthErrors }) => {
   return {
     tags: [{ name: 'Privacy Policy', description: 'Public privacy policy, maintained in the Admin panel' }],
     paths: {
+      '/api/users/me/devices': {
+        post: {
+          tags: ['Users & Marketplace Roles'],
+          summary: 'Register this device for push notifications',
+          description:
+            'Call after every login, on app start and when Firebase refreshes the token. Repeating it is safe. A token belongs to the account that registered it last. Keep the returned `id` for removal at logout.',
+          security: appAuth,
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['deviceToken', 'deviceType'],
+                  additionalProperties: false,
+                  properties: {
+                    deviceToken: { type: 'string', minLength: 20, maxLength: 512, description: 'FCM registration token' },
+                    deviceType: { type: 'string', enum: ['ANDROID', 'IOS', 'WEB'] },
+                  },
+                },
+                example: { deviceToken: '<FCM registration token>', deviceType: 'ANDROID' },
+              },
+            },
+          },
+          responses: {
+            200: {
+              description: 'Registered',
+              content: json({
+                success: true,
+                message: 'Device registered for notifications',
+                data: { device: { id: 7, deviceType: 'ANDROID', lastSeenAt: '2026-12-25T06:00:00.000Z' } },
+              }),
+            },
+            400: errorRef('Validation error'),
+            ...commonAuthErrors,
+          },
+        },
+      },
+      '/api/users/me/devices/{deviceId}': {
+        delete: {
+          tags: ['Users & Marketplace Roles'],
+          summary: 'Remove a device (call before logout)',
+          security: appAuth,
+          parameters: [{ name: 'deviceId', in: 'path', required: true, schema: { type: 'integer', minimum: 1 } }],
+          responses: {
+            200: { description: 'Removed', content: json({ success: true, message: 'Device removed', data: { id: 7, deleted: true } }) },
+            400: errorRef('Invalid deviceId'),
+            ...commonAuthErrors,
+            404: errorRef('Unknown, or not your device (DEVICE_NOT_FOUND)'),
+          },
+        },
+      },
       '/api/users/me/deletion-check': {
         get: {
           tags: ['Users & Marketplace Roles'],

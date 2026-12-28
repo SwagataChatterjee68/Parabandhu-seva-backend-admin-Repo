@@ -267,15 +267,33 @@ Tables `service_bookings` + `service_booking_events` (migration `20261216084436_
 | `GET` | `/api/provider/bookings/:bookingId` | SERVICE_PROVIDER | One of my bookings |
 | `POST` | `/api/provider/bookings/:bookingId/accept` | SERVICE_PROVIDER | `REQUESTED` → `ACCEPTED` (empty body) |
 | `POST` | `/api/provider/bookings/:bookingId/reject` | SERVICE_PROVIDER | `REQUESTED` → `REJECTED` (`{ "reason"?: string ≤ 500 }`) |
+| `POST` | `/api/provider/bookings/:bookingId/start` | SERVICE_PROVIDER | `ACCEPTED` → `IN_PROGRESS` (empty body) |
+| `POST` | `/api/provider/bookings/:bookingId/progress` | SERVICE_PROVIDER | Progress note while `IN_PROGRESS` (`{ "note": string ≤ 500 }`) |
+| `POST` | `/api/provider/bookings/:bookingId/complete` | SERVICE_PROVIDER | `IN_PROGRESS` → `COMPLETED` (`{ "finalAmount": 650, "note"?: string ≤ 500 }`) |
+| `POST` | `/api/provider/bookings/:bookingId/cancel` | SERVICE_PROVIDER | `ACCEPTED` → `CANCELLED` (`{ "reason": string 1–500 }`, required) |
+| `POST` | `/api/customer/bookings/:bookingId/reschedule` | CUSTOMER | Another time (`{ "scheduledAt" }`) → back to `REQUESTED` |
+| `POST` | `/api/customer/bookings/:bookingId/review` | CUSTOMER | Rate a `COMPLETED` booking once (`{ "rating": 1–5, "comment"?: string ≤ 1000 }`) → `201` |
+| `POST` | `/api/customer/bookings/:bookingId/dispute` | CUSTOMER | `COMPLETED` → `DISPUTED` (`{ "reason": string 10–500 }`), once, within 72 hours |
+| `POST` | `/api/provider/bookings/:bookingId/cash-received` | SERVICE_PROVIDER | Record the cash payment → `{ booking, alreadyReceived }` |
+| `POST` | `/api/provider/bookings/:bookingId/quote` | SERVICE_PROVIDER | Offer a price for a `QUOTE` booking (`{ "amount", "details"? }`) → `201` |
+| `POST` | `/api/customer/bookings/:bookingId/quote-decision` | CUSTOMER | `{ "quoteId", "decision": "ACCEPT" \| "REJECT" }` |
+| `GET` / `POST` | `/api/customer/bookings/:bookingId/messages`, `/api/provider/bookings/:bookingId/messages` | CUSTOMER / SERVICE_PROVIDER | Chat: read (`afterId?` or `beforeId?`, `limit?` ≤ 100) or send (`{ "body": string 1–1000 }`) |
+| `POST` | `/api/customer/bookings/:bookingId/messages/read`, `/api/provider/bookings/:bookingId/messages/read` | CUSTOMER / SERVICE_PROVIDER | `{ "messageId" }` → everything up to it is read; `{ unreadCount }` |
+| `GET` / `PUT` | `/api/provider/working-hours` | SERVICE_PROVIDER | Weekly hours in India time (`{ "days": [{ "weekday": 1, "start": "09:00", "end": "18:00" }] }`, 0 = Sunday) |
+| `GET` | `/api/providers/:publicId/available-times?date=YYYY-MM-DD` | any app user | `{ date, dayOff, times }` |
+| `GET` | `/api/provider/cash-summary` | SERVICE_PROVIDER | `{ currency, received: { bookings, amount }, pending: { bookings, amount } }`; `scheduledFrom?`, `scheduledTo?` |
+| `GET` | `/api/providers/:publicId/reviews` | any app user | `{ items, summary: { average, count }, pagination }` |
+| `POST` | `/api/users/me/devices` | any app user | Register this device for push (`{ "deviceToken", "deviceType": "ANDROID" \| "IOS" \| "WEB" }`) → `{ device: { id, deviceType, lastSeenAt } }` |
+| `DELETE` | `/api/users/me/devices/:deviceId` | any app user | Remove the device; call before logout (`404 DEVICE_NOT_FOUND`) |
 
 List query (both lists): `status` (`REQUESTED` `ACCEPTED` `REJECTED` `IN_PROGRESS` `COMPLETED` `CANCELLED` `DISPUTED`), `scheduledFrom` / `scheduledTo` (ISO date-time with zone, filter on `scheduledAt`), `page` (default 1), `pageSize` (default 20, **max 50**).
 
 Create body: `{ "providerPublicId": "<provider.publicId from discovery>", "addressId": 12, "scheduledAt": "2026-12-20T10:30:00+05:30", "customerNote": "AC is not cooling", "idempotencyKey": "c1f0e2b4-booking-01" }`
 - **The server decides** the customer (access token), the provider's listing for this service, the price and the status. `customerId`, `userId`, `listingId`, `price`, `listedPrice`, `currency`, `status` or any other field → `400 VALIDATION_ERROR`.
 - **Eligibility, checked at booking time:** service ACTIVE + published in an active SERVICE category (`404 SERVICE_NOT_FOUND`); provider known (`404 PROVIDER_NOT_FOUND`); provider account active, profile APPROVED, `SERVICE_PROVIDER` role, own PUBLISHED and Admin-approved listing for this service (`409 PROVIDER_NOT_AVAILABLE`; the reason is not shown); address yours (`404 ADDRESS_NOT_FOUND`) with a map location (`400 ADDRESS_LOCATION_MISSING`); the provider's coverage — the same rule and SQL as discovery — includes the address (`409 OUTSIDE_SERVICE_AREA`); not your own listing (`409 CANNOT_BOOK_OWN_SERVICE`).
-- **Time:** `scheduledAt` needs a time zone; stored in UTC. 30 minutes to 30 days ahead (`400 BOOKING_TIME_TOO_SOON` / `BOOKING_TIME_TOO_FAR`). The provider's Online/Busy state is not required (the booking is for later). There is no time-slot or calendar model yet, so overlapping bookings of a provider are **not** detected.
+- **Time:** `scheduledAt` needs a time zone; stored in UTC. 30 minutes to 30 days ahead (`400 BOOKING_TIME_TOO_SOON` / `BOOKING_TIME_TOO_FAR`). The provider's Online/Busy state is not required (the booking is for later). Working hours (table `provider_working_hours`): with hours set, a start outside them → `409 OUTSIDE_WORKING_HOURS`; without any, every time is allowed. A booking has no duration, so only start times are compared: accepted bookings of one provider start at least `slotMinutes` (default 60) apart, else `409 SLOT_UNAVAILABLE` when booking, rescheduling or accepting.
 - **Repeats:** same provider + same time while an earlier booking is `REQUESTED`/`ACCEPTED` → `409 DUPLICATE_BOOKING`; same `idempotencyKey` + same request → the existing booking (`200`); same key + different request → `409 IDEMPOTENCY_KEY_REUSED`. At most 10 `REQUESTED` bookings per customer (`409 BOOKING_LIMIT`). Creation runs in one transaction that locks the customer's row.
-- **Pricing (`pricing`):** from the approved listing at booking time, stored as `listedPrice` + `currency`: FIXED → price; HOURLY → hourly rate (the total comes with execution/payment phases); FREE → `0.00`; QUOTE → `null` (quotes: Phase 6.9). `quotedAmount` / `finalAmount` stay `null`. No payment, commission or refund.
+- **Pricing (`pricing`):** from the approved listing at booking time, stored as `listedPrice` + `currency`: FIXED → price; HOURLY → hourly rate (the total comes with execution/payment phases); FREE → `0.00`; QUOTE → `null`; the provider offers a price while the booking is `ACCEPTED` or `IN_PROGRESS`, and `quotedAmount` is the price the customer accepted. Without an accepted quote the provider cannot complete (`409 QUOTE_NOT_ACCEPTED`), and the final amount cannot be higher than the quote. `finalAmount` is written by the provider on completion: more than 0, or `0.00` for FREE (`400 INVALID_FINAL_AMOUNT`). The customer pays it in cash; there is no online payment, commission or refund.
 
 **Lifecycle** (`REQUESTED` is the pending state):
 
@@ -286,14 +304,28 @@ Create body: `{ "providerPublicId": "<provider.publicId from discovery>", "addre
 | `REQUESTED` | reject | `REJECTED` | the booking's provider; optional reason |
 | `REQUESTED` | cancel | `CANCELLED` | the customer, any time |
 | `ACCEPTED` | cancel | `CANCELLED` | the customer, until 60 minutes before `scheduledAt` (`cancelDeadline`; later → `409 CANCELLATION_WINDOW_CLOSED`) |
+| `ACCEPTED` | cancel | `CANCELLED` | the booking's provider, before the work starts; reason required; `cancelledBy: PROVIDER` |
+| `ACCEPTED` | start | `IN_PROGRESS` | the booking's provider |
+| `IN_PROGRESS` | complete | `COMPLETED` | the booking's provider, with `finalAmount` |
+| `REQUESTED` / `ACCEPTED` | reschedule | `REQUESTED` | the customer, same time limit as cancel; the provider accepts again |
+| `COMPLETED` | dispute | `DISPUTED` | the customer, once, within 72 hours (`409 DISPUTE_NOT_ALLOWED`) |
+| `DISPUTED` | settle | `COMPLETED` | an admin |
 
-Any other change → `409 INVALID_BOOKING_TRANSITION` (e.g. accepting twice). Two simultaneous changes (accept + reject, accept + cancel): exactly one succeeds; the other gets `409 BOOKING_STATUS_CHANGED` or `INVALID_BOOKING_TRANSITION`. Cancelling an already cancelled booking → `200`, `alreadyCancelled: true`, nothing changes. `IN_PROGRESS`, `COMPLETED`, `DISPUTED` are reserved for later phases; no endpoint sets them. Every change is recorded in `service_booking_events` (event type, from/to status, actor user and role, reason, time) — the hook for Phase 6.12 notifications.
+Any other change → `409 INVALID_BOOKING_TRANSITION` (e.g. accepting twice). Two simultaneous changes (accept + reject, accept + cancel): exactly one succeeds; the other gets `409 BOOKING_STATUS_CHANGED` or `INVALID_BOOKING_TRANSITION`. Cancelling an already cancelled booking → `200`, `alreadyCancelled: true`, nothing changes. Every change is recorded in `service_booking_events` (event type, from/to status, actor user and role, reason, time).
+
+**After completion:** `payment` is `null` until there is something to pay, then `{ method: "CASH", status: "PENDING" | "PAID", amount, paidAt }` (table `payments`, gateway `CASH`, one row per booking). A review is stored in `reviews` and linked through the `BOOKING_REVIEWED` event; the provider's average is recalculated in the same transaction. `canReview`, `canDispute` and `review` are in the detail response only.
+
+**Chat:** opens when the provider accepts. Messages can be sent while `ACCEPTED`, `IN_PROGRESS` or `DISPUTED` and for 72 hours after completion (`canChat`, detail only); afterwards, after a cancellation, and while a moved booking waits to be accepted again, it can only be read (`409 CHAT_CLOSED`). Text only. Tables `conversations`, `conversation_participants`, `messages`; the first message creates the conversation, linked through the `BOOKING_CHAT_STARTED` event. The other side gets a push (`BOOKING_MESSAGE`, without the text) and no `/api/notifications` entry. Admins cannot read chats. Deleting an account empties the messages that user sent.
+
+**Accepting:** send the shown time as `{ "scheduledAt" }`; if the customer moved the booking since, the answer is `409 BOOKING_STATUS_CHANGED` instead of accepting an unseen time.
+
+**Notifications:** each step except progress notes tells the other side, in the app (`GET /api/notifications`) and by push to their registered devices. Types: `BOOKING_REQUESTED`, `BOOKING_RESCHEDULED`, `BOOKING_QUOTE_ACCEPTED`, `BOOKING_QUOTE_REJECTED`, `BOOKING_REVIEWED`, `BOOKING_DISPUTED` and `BOOKING_CANCELLED_BY_CUSTOMER` (to the provider); `BOOKING_ACCEPTED`, `BOOKING_REJECTED`, `BOOKING_STARTED`, `BOOKING_QUOTE_SENT`, `BOOKING_COMPLETED`, `BOOKING_CASH_RECEIVED`, `BOOKING_CANCELLED_BY_PROVIDER` (to the customer); `BOOKING_CANCELLED_BY_ADMIN`, `BOOKING_COMPLETED_BY_ADMIN`, `BOOKING_AMOUNT_CORRECTED`, `BOOKING_DISPUTE_RESOLVED` (to both, after a support action). `data`: `bookingId`, `bookingCode`, `status`, `recipient` (`CUSTOMER` or `PROVIDER`: which booking screen to open); a push also has `type`, and all its values are strings. The Android channel id is `bookings`. Sending is best effort and never fails the booking action.
 
 **Snapshots:** the booking stores a copy of the address (`address`: label, contact name/phone — the address's recipient, else the account —, lines, city, district, state, PIN, country, coordinates, `formattedAddress`) and of the service (`service`: catalog name and public id, category, listing title; `provider`: public id + name; pricing). Editing or deleting the saved address, or pausing/repricing the listing, never changes an existing booking.
 
-**Who sees what:** the customer sees their full address snapshot and the provider's public name only. The provider sees `area` (locality, city, district, state, PIN) and the customer's first name until they accept; from `ACCEPTED` on, the full `address` (with map location) and `customer: { name, phone }`. Neither side sees internal ids of the other.
+**Who sees what:** the customer sees their full address snapshot and the provider's public name; `provider.phone` is `null` until the booking is accepted and is shown from `ACCEPTED` on (not after a cancellation). The provider sees `area` (locality, city, district, state, PIN) and the customer's first name until they accept; from `ACCEPTED` on, the full `address` (with map location) and `customer: { name, phone }`. Neither side sees internal ids of the other.
 
-Settings (optional `platform_settings` row `service_booking`, no admin screen yet; defaults apply when absent or invalid): `minLeadMinutes` 30, `maxAdvanceDays` 30, `cancelCutoffMinutes` 60, `maxOpenRequests` 10.
+Settings (optional `platform_settings` row `service_booking`, no admin screen yet; defaults apply when absent or invalid): `minLeadMinutes` 30, `maxAdvanceDays` 30, `cancelCutoffMinutes` 60, `maxOpenRequests` 10, `slotMinutes` 60 (0 = no check).
 
 ### Provider Discovery (Phase 6.4 Stage F) — App Bearer (any signed-in user)
 `GET /api/services/:publicId/providers` — approved providers near a location for one discoverable catalog service. Rate limit: 60 / minute per signed-in user (`RATE_LIMIT_DISCOVERY_WINDOW_MS`, `RATE_LIMIT_DISCOVERY_MAX`), counted **instead of** the general limit, so searching does not use up a customer's 100 / 15 minutes. Over the limit → `429 RATE_LIMITED`. Requests without a valid app token stay on the general per-IP limit (and get `401`).
@@ -333,11 +365,16 @@ Body (the defaults): `{ "initialRadiusKm": 30, "radiusStepKm": 10, "maxRadiusKm"
 | --- | --- | --- | --- |
 | `GET` | `/api/admin/service-bookings` | Admin + `services.approve` | Bookings list (read-only), real `statusCounts`, pagination |
 | `GET` | `/api/admin/service-bookings/:bookingId` | Admin + `services.approve` | Booking detail: service + address snapshots, customer / provider summary, event timeline |
+| `POST` | `/api/admin/service-bookings/:bookingId/cancel` | Admin + `services.approve` | `REQUESTED` / `ACCEPTED` / `IN_PROGRESS` → `CANCELLED`, `cancelledBy: ADMIN` (`{ "reason" }`) |
+| `POST` | `/api/admin/service-bookings/:bookingId/complete` | Admin + `services.approve` | `ACCEPTED` / `IN_PROGRESS` → `COMPLETED` (`{ "finalAmount", "reason" }`) |
+| `PATCH` | `/api/admin/service-bookings/:bookingId/final-amount` | Admin + `services.approve` | Correct the amount of a `COMPLETED` booking, and of its cash record (`{ "finalAmount", "reason" }`) |
+| `POST` | `/api/admin/service-bookings/:bookingId/resolve-dispute` | Admin + `services.approve` | `DISPUTED` → `COMPLETED` (`{ "reason", "finalAmount"? }`, 0 allowed) |
+| `DELETE` | `/api/admin/service-bookings/:bookingId/review` | Admin + `services.approve` | Remove an abusive review (`{ "reason" }`; `404 REVIEW_NOT_FOUND`) |
 | `GET` | `/api/admin/settings/service-booking` | Admin + `services.approve` | Effective booking settings, defaults, `version`, last editor, `canEdit` |
 | `PUT` | `/api/admin/settings/service-booking` | Admin + `SUPER_ADMIN` | Change `cancelCutoffMinutes` (audited as `SERVICE_BOOKING_SETTINGS_UPDATED`) |
 
 - **List query:** `page`, `pageSize` (1–50, default 20), `search` (booking code, customer name, provider name / display name), `status` (`REQUESTED` = "Pending", `ACCEPTED`, `REJECTED`, `IN_PROGRESS`, `COMPLETED`, `CANCELLED`, `DISPUTED`), `servicePublicId` (catalog service), `fromDate` / `toDate` (scheduled date; `YYYY-MM-DD` covers that whole day in India time, `toDate` inclusive), `sortBy` (`createdAt` | `scheduledAt`), `sortOrder` (`asc` | `desc`). Unknown parameters → `400`.
-- **Read-only:** no admin endpoint accepts, rejects, cancels, completes, re-assigns or re-prices a booking; snapshots are never rewritten.
+- **Support actions:** `reason` is required (5–500 characters) and is shown to the customer and the provider. Each action writes an event (actor role `ADMIN`) and an audit entry (`SERVICE_BOOKING_CANCELLED`, `SERVICE_BOOKING_COMPLETED`, `SERVICE_BOOKING_AMOUNT_CORRECTED`, `SERVICE_BOOKING_DISPUTE_RESOLVED`, `SERVICE_BOOKING_REVIEW_REMOVED`), notifies both sides (except a review removal), and answers with the updated detail. Wrong status → `409 INVALID_BOOKING_TRANSITION`; changed by someone else at the same moment → `409 BOOKING_STATUS_CHANGED`. No admin endpoint accepts, rejects or re-assigns a booking; snapshots are never rewritten.
 - **Privacy:** customer and provider appear with public id and name only (no account phone or email); the address snapshot carries the visit contact name and phone. Deleted accounts: `deleted: true`, no name. Raw event metadata and the idempotency key are not returned.
 - **Settings save:** `{ "cancelCutoffMinutes": 90, "expectedVersion": "<version from the GET>" }`. Range 0–10080 whole minutes (default 60). Only this key changes; other stored booking settings are kept. A save based on an older view → `409 SETTINGS_CHANGED` (the stored row is locked for the check-and-write). A pending (`REQUESTED`) booking can always be cancelled by the customer (fixed rule). Stored in `platform_settings` (`setting_key = 'service_booking'`); no row = defaults. Takes effect within 60 seconds (immediately on the saving API instance).
 
@@ -375,6 +412,8 @@ Every `/api` request is counted by **exactly one** of these limiters, chosen in 
 | `GET /api/provider/availability` | 30 | 1 minute | Signed-in user | `RATE_LIMIT_AVAILABILITY_READ_MAX`, `RATE_LIMIT_AVAILABILITY_READ_WINDOW_MS` |
 | `PATCH /api/provider/availability` | 10 | 1 minute | Signed-in user | `RATE_LIMIT_AVAILABILITY_WRITE_MAX`, `RATE_LIMIT_AVAILABILITY_WRITE_WINDOW_MS` |
 | `POST /api/provider/availability/heartbeat` | 6 | 1 minute | Signed-in user | `RATE_LIMIT_HEARTBEAT_MAX`, `RATE_LIMIT_HEARTBEAT_WINDOW_MS` |
+| `GET /api/{customer,provider}/bookings/:id/messages` and `POST .../messages/read` | 60 | 1 minute | Signed-in user | `RATE_LIMIT_CHAT_READ_MAX`, `RATE_LIMIT_CHAT_READ_WINDOW_MS` |
+| `POST /api/{customer,provider}/bookings/:id/messages` | 20 | 1 minute | Signed-in user | `RATE_LIMIT_CHAT_SEND_MAX`, `RATE_LIMIT_CHAT_SEND_WINDOW_MS` |
 | Admin API (`/api/admin/*` with a valid admin token) | 600 | 15 minutes | Admin | `RATE_LIMIT_ADMIN_API_*` (unchanged) |
 
 - **Dedicated limits** apply only to those exact method + path pairs, and only when the request carries a correctly signed, unexpired **app** access token. Anonymous, expired, forged or admin-audience tokens on those paths are counted by the general per-IP limit (and are then rejected with `401` by the route). Authentication is still checked on every route as before.

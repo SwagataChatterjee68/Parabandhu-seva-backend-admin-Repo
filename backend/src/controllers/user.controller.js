@@ -2,6 +2,7 @@
 const userService = require('../services/user.service');
 const roleService = require('../services/role.service');
 const accountDeletion = require('../services/accountDeletion.service');
+const pushService = require('../services/push.service');
 
 const getMe = async (req, res) => {
   res.json({ success: true, message: 'Profile', data: await userService.getMe(req.auth.userId) });
@@ -26,6 +27,16 @@ const deleteAccount = async (req, res) => {
   res.json({ success: true, message: 'Your account has been deleted.', data });
 };
 
+const registerDevice = async (req, res) => {
+  const device = await pushService.registerDevice({ userId: req.auth.userId, ...req.validated.body });
+  res.json({ success: true, message: 'Device registered for notifications', data: { device } });
+};
+
+const removeDevice = async (req, res) => {
+  const data = await pushService.removeDevice({ userId: req.auth.userId, deviceId: req.validated.params.deviceId });
+  res.json({ success: true, message: 'Device removed', data });
+};
+
 const listRoleRequests = async (req, res) => {
   const { roles, activeRoles } = await roleService.getUserRoleState(req.auth.userId);
   res.json({ success: true, message: 'Your roles', data: { roles, activeRoles } });
@@ -45,4 +56,15 @@ const getRoleWorkspace = async (req, res) => {
   res.json({ success: true, message: 'Role details', data: { roleKey, status: 'ACTIVE', profile } });
 };
 
-module.exports = { getMe, updateMe, changePassword, checkDeletion, deleteAccount, listRoleRequests, requestRole, getRoleWorkspace };
+module.exports = {
+  getMe,
+  updateMe,
+  changePassword,
+  checkDeletion,
+  deleteAccount,
+  registerDevice,
+  removeDevice,
+  listRoleRequests,
+  requestRole,
+  getRoleWorkspace,
+};

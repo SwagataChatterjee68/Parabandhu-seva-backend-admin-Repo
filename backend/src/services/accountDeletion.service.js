@@ -27,7 +27,7 @@ const { writeAuditLog } = require('./audit.service');
 const DELETED_NAME = 'Deleted user';
 const CLOSE_REASON = 'The account was deleted';
 
-// An accepted booking has no "completed" step yet, so it stops blocking one day after its time.
+// A provider may never mark an accepted booking as started or completed, so it stops blocking one day after its time.
 const OPEN_BOOKING = `(b.status IN ('IN_PROGRESS', 'DISPUTED')
         OR (b.status = 'ACCEPTED' AND b.scheduled_at > CURRENT_TIMESTAMP(3) - INTERVAL 1 DAY))`;
 
@@ -178,6 +178,12 @@ const eraseAccount = async (run, userId) => {
     [DELETED_NAME, userId]
   );
 
+  // Ratings stay in the provider's average; the written text goes.
+  await run('UPDATE reviews SET comment = NULL WHERE reviewer_user_id = ?', [userId]);
+
+  // Chat messages stay as empty entries, so the other side's chat still makes sense.
+  await run('UPDATE messages SET body = NULL, deleted_at = CURRENT_TIMESTAMP(3) WHERE sender_id = ? AND deleted_at IS NULL', [userId]);
+
   const ownJobs = '(posted_by_user_id = ? OR employer_id IN (SELECT e.id FROM employer_profiles e WHERE e.user_id = ?))';
   const jobs = await run(
     `UPDATE jobs SET status = 'CLOSED' WHERE status IN ('DRAFT', 'PENDING_APPROVAL', 'PUBLISHED') AND ${ownJobs}`,
@@ -195,6 +201,7 @@ const eraseAccount = async (run, userId) => {
   await run(`UPDATE provider_availability SET is_online = 0 WHERE ${ownProvider}`, [userId]);
   await run(`DELETE FROM service_areas WHERE ${ownProvider}`, [userId]);
   await run(`DELETE FROM provider_documents WHERE ${ownProvider}`, [userId]);
+  await run(`DELETE FROM provider_working_hours WHERE ${ownProvider}`, [userId]);
   for (const [roleKey, erase] of Object.entries(PROFILE_ERASE)) {
     const { table, statusColumn, suspendedValue } = PROFILE_ROLES[roleKey];
     await run(`UPDATE ${table} SET ${statusColumn} = ?, ${erase} WHERE user_id = ?`, [suspendedValue, userId]);

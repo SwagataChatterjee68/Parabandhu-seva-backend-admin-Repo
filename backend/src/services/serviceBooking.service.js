@@ -20,7 +20,8 @@
 //
 // Status changes use a conditional UPDATE (WHERE status = <status read>) inside a
 // transaction, so two simultaneous decisions can never both succeed; the loser gets 409.
-// Every change writes one service_booking_events row (who, role, from, to, reason).
+// Every change writes one service_booking_events row (who, role, from, to, reason) and, once
+// committed, notifies the other side (bookingNotification.service.js; best effort).
 const crypto = require('crypto');
 const ApiError = require('../utils/ApiError');
 const { getPrisma } = require('../config/prisma');
@@ -32,6 +33,8 @@ const { buildCandidatesSql } = require('./discovery/query');
 const { boundingBox } = require('./discovery/geo');
 const { isNullIsland } = require('../validators/geo');
 const rules = require('./serviceBooking.rules');
+const { assertWithinHours } = require('./providerHours.service');
+const { notifyBooking } = require('./bookingNotification.service');
 
 const SERVICE_PROVIDER = 'SERVICE_PROVIDER';
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O/1/I
@@ -55,6 +58,28 @@ const statusChanged = () =>
   new ApiError(409, 'The booking was changed by someone else just now. Refresh and try again.', undefined, 'BOOKING_STATUS_CHANGED');
 
 const lockCustomer = (tx, userId) => tx.$queryRaw`SELECT id FROM users WHERE id = ${userId} FOR UPDATE`;
+
+const lockBooking = (tx, bookingId) => tx.$queryRaw`SELECT id FROM service_bookings WHERE id = ${bookingId} FOR UPDATE`;
+const lockProvider = (tx, providerId) => tx.$queryRaw`SELECT id FROM provider_profiles WHERE id = ${providerId} FOR UPDATE`;
+
+// A provider's accepted bookings start at least settings.slotMinutes apart. There is no
+// duration, so only the start times are compared.
+const assertSlotFree = async (tx, { providerId, scheduledAt, bookingId = null }, settings, message) => {
+  if (!settings.slotMinutes) return;
+  const t = new Date(scheduledAt).getTime();
+  const slot = settings.slotMinutes * 60 * 1000;
+  const busy = await tx.serviceBooking.findFirst({
+    where: {
+      providerId,
+      status: { in: ['ACCEPTED', 'IN_PROGRESS'] },
+      scheduledAt: { gt: new Date(t - slot), lt: new Date(t + slot) },
+      ...(bookingId ? { id: { not: bookingId } } : {}),
+    },
+    select: { id: true },
+  });
+  if (busy) throw new ApiError(409, message, undefined, 'SLOT_UNAVAILABLE');
+};
+const SLOT_TAKEN = 'The provider already has a booking around this time. Choose another time.';
 
 // ---- Eligibility ------------------------------------------------------------------
 const assertSchedule = (scheduledAt, now, settings) => {
@@ -132,6 +157,74 @@ const eventData = ({ bookingId, eventType, fromStatus, toStatus, actorUserId, ac
   reason,
   metadata: metadata ? JSON.stringify(metadata) : null,
 });
+
+// ---- Customer view ----------------------------------------------------------------
+// provider_profiles.id -> phone, only for bookings whose status shares contact details.
+const loadProviderPhones = async (prisma, rows) => {
+  const ids = [...new Set(rows.filter((r) => rules.CONTACT_SHARED.has(r.status)).map((r) => r.providerId))];
+  if (!ids.length) return new Map();
+  const profiles = await prisma.providerProfile.findMany({
+    where: { id: { in: ids } },
+    select: { id: true, contactPhone: true, user: { select: { phone: true, deletedAt: true } } },
+  });
+  return new Map(profiles.map((p) => [p.id, p.user.deletedAt ? null : p.contactPhone || p.user.phone || null]));
+};
+
+// booking id -> its cash payment (table payments), only for bookings that can have one.
+const loadPayments = async (prisma, rows) => {
+  const ids = rows.filter((r) => rules.PAYABLE_STATUSES.includes(r.status)).map((r) => r.id);
+  if (!ids.length) return new Map();
+  const payments = await prisma.payment.findMany({
+    where: { ...rules.CASH_PAYMENT, referenceId: { in: ids } },
+    select: { referenceId: true, amount: true, paidAt: true },
+  });
+  return new Map(payments.map((p) => [p.referenceId, p]));
+};
+
+const loadBookingEvents = (prisma, bookingId) =>
+  prisma.serviceBookingEvent.findMany({ where: { bookingId }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] });
+
+// The review of a booking, found through its BOOKING_REVIEWED event (null once removed).
+const loadReview = async (prisma, events) => {
+  const event = events.find((e) => e.eventType === rules.EVENT_TYPES.REVIEWED);
+  const reviewId = event && rules.parseJson(event.metadata)?.reviewId;
+  return reviewId ? prisma.review.findUnique({ where: { id: BigInt(reviewId) } }) : null;
+};
+
+const loadLatestQuote = async (prisma, row) =>
+  row.pricingModel === 'QUOTE' ? prisma.serviceQuote.findFirst({ where: { bookingId: row.id }, orderBy: { id: 'desc' } }) : null;
+
+// Messages from the other side that this user has not read yet.
+const countUnread = async (prisma, conversationId, userId) => {
+  if (!conversationId) return 0;
+  const mine = await prisma.conversationParticipant.findFirst({ where: { conversationId, userId }, select: { lastReadAt: true } });
+  return prisma.message.count({
+    where: { conversationId, senderId: { not: userId }, ...(mine?.lastReadAt ? { createdAt: { gt: mine.lastReadAt } } : {}) },
+  });
+};
+
+const customerView = async (prisma, row, options) => {
+  const [phones, payments] = await Promise.all([loadProviderPhones(prisma, [row]), loadPayments(prisma, [row])]);
+  return rules.toCustomerBookingDto(row, { ...options, providerPhone: phones.get(row.providerId), payment: payments.get(row.id) });
+};
+
+const customerDetail = async (prisma, row, { now, settings }) => {
+  const events = await loadBookingEvents(prisma, row.id);
+  const [review, quote, unreadMessages] = await Promise.all([
+    loadReview(prisma, events),
+    loadLatestQuote(prisma, row),
+    countUnread(prisma, rules.conversationIdOf(events), row.customerId),
+  ]);
+  return customerView(prisma, row, { now, settings, events, review, quote, unreadMessages });
+};
+
+const providerDetail = async (prisma, row, { now }) => {
+  const [events, payments, quote] = await Promise.all([loadBookingEvents(prisma, row.id), loadPayments(prisma, [row]), loadLatestQuote(prisma, row)]);
+  const conversationId = rules.conversationIdOf(events);
+  const profile = conversationId && (await prisma.providerProfile.findUnique({ where: { id: row.providerId }, select: { userId: true } }));
+  const [review, unreadMessages] = await Promise.all([loadReview(prisma, events), profile ? countUnread(prisma, conversationId, profile.userId) : 0]);
+  return rules.toProviderBookingDto(row, { now, events, payment: payments.get(row.id), review, quote, unreadMessages });
+};
 
 // ---- Create -----------------------------------------------------------------------
 const create = async ({ userId, publicId, data }, deps = {}) => {
@@ -222,6 +315,9 @@ const create = async ({ userId, publicId, data }, deps = {}) => {
         );
       }
 
+      await assertWithinHours(tx, { providerId: providerUser.providerProfile.id, scheduledAt: data.scheduledAt });
+      await assertSlotFree(tx, { providerId: providerUser.providerProfile.id, scheduledAt: data.scheduledAt }, settings, SLOT_TAKEN);
+
       const open = await tx.serviceBooking.count({ where: { customerId, status: 'REQUESTED' } });
       if (open >= settings.maxOpenRequests) {
         throw new ApiError(
@@ -276,7 +372,8 @@ const create = async ({ userId, publicId, data }, deps = {}) => {
       throw err;
     }
   }
-  return { booking: rules.toCustomerBookingDto(result.row, { now, settings }), created: result.created };
+  if (result.created) await notifyBooking('REQUESTED', result.row, { ...deps, prisma });
+  return { booking: await customerView(prisma, result.row, { now, settings }), created: result.created };
 };
 
 // ---- Lists ------------------------------------------------------------------------
@@ -305,13 +402,12 @@ const listForCustomer = async ({ userId, query }, deps = {}) => {
   const now = deps.now ? deps.now() : new Date();
   const settings = await rules.loadBookingSettings({ ...deps, prisma });
   const { rows, pagination } = await page(prisma, listWhere({ customerId: BigInt(userId) }, query), query);
-  return { items: rows.map((r) => rules.toCustomerBookingDto(r, { now, settings })), pagination };
+  const [phones, payments] = await Promise.all([loadProviderPhones(prisma, rows), loadPayments(prisma, rows)]);
+  return {
+    items: rows.map((r) => rules.toCustomerBookingDto(r, { now, settings, providerPhone: phones.get(r.providerId), payment: payments.get(r.id) })),
+    pagination,
+  };
 };
-
-const loadBookingEvents = (prisma, bookingId) =>
-  prisma.serviceBookingEvent && typeof prisma.serviceBookingEvent.findMany === 'function'
-    ? prisma.serviceBookingEvent.findMany({ where: { bookingId }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] })
-    : Promise.resolve([]);
 
 const getForCustomer = async ({ userId, bookingId }, deps = {}) => {
   const prisma = deps.prisma || getPrisma();
@@ -319,8 +415,7 @@ const getForCustomer = async ({ userId, bookingId }, deps = {}) => {
   const settings = await rules.loadBookingSettings({ ...deps, prisma });
   const row = await prisma.serviceBooking.findFirst({ where: { id: BigInt(bookingId), customerId: BigInt(userId) } });
   if (!row) throw bookingNotFound();
-  const events = await loadBookingEvents(prisma, row.id);
-  return rules.toCustomerBookingDto(row, { now, settings, events });
+  return customerDetail(prisma, row, { now, settings });
 };
 
 const listForProvider = async ({ userId, query }, deps = {}) => {
@@ -328,7 +423,8 @@ const listForProvider = async ({ userId, query }, deps = {}) => {
   const now = deps.now ? deps.now() : new Date();
   const profile = await getProviderProfile(prisma, userId);
   const { rows, pagination } = await page(prisma, listWhere({ providerId: profile.id }, query), query);
-  return { items: rows.map((r) => rules.toProviderBookingDto(r, { now })), pagination };
+  const payments = await loadPayments(prisma, rows);
+  return { items: rows.map((r) => rules.toProviderBookingDto(r, { now, payment: payments.get(r.id) })), pagination };
 };
 
 const getForProvider = async ({ userId, bookingId }, deps = {}) => {
@@ -337,8 +433,7 @@ const getForProvider = async ({ userId, bookingId }, deps = {}) => {
   const profile = await getProviderProfile(prisma, userId);
   const row = await prisma.serviceBooking.findFirst({ where: { id: BigInt(bookingId), providerId: profile.id } });
   if (!row) throw bookingNotFound();
-  const events = await loadBookingEvents(prisma, row.id);
-  return rules.toProviderBookingDto(row, { now, events });
+  return providerDetail(prisma, row, { now });
 };
 
 // ---- Provider decisions & execution -----------------------------------------------
@@ -410,27 +505,39 @@ const assertCoverageValid = async (prisma, booking, listing, deps) => {
   }
 };
 
-const decide = async ({ userId, bookingId, action, reason = null }, deps = {}) => {
+// seenScheduledAt (accept, optional): the time the provider saw. If the customer moved the
+// booking in the meantime, the provider must not accept the new time unknowingly.
+const decide = async ({ userId, bookingId, action, reason = null, seenScheduledAt = null }, deps = {}) => {
   const prisma = deps.prisma || getPrisma();
   const now = deps.now ? deps.now() : new Date();
   const rule = rules.TRANSITIONS[action];
   const profile = await getProviderProfile(prisma, userId);
   const actorUserId = BigInt(userId);
   if (action === 'ACCEPT') await assertProviderEligible(prisma, userId, profile);
+  const settings = await rules.loadBookingSettings({ ...deps, prisma });
 
   const row = await prisma.$transaction(async (tx) => {
+    // Two accepts of one provider run one after another, so the slot check cannot be passed twice.
+    if (action === 'ACCEPT') await lockProvider(tx, profile.id);
     const booking = await tx.serviceBooking.findFirst({ where: { id: BigInt(bookingId), providerId: profile.id } });
     if (!booking) throw bookingNotFound();
     if (!rule.from.includes(booking.status)) throw invalidTransition(booking.status, action);
     if (action === 'ACCEPT') {
+      if (seenScheduledAt && seenScheduledAt.getTime() !== new Date(booking.scheduledAt).getTime()) throw statusChanged();
       if (new Date(booking.scheduledAt).getTime() <= now.getTime()) {
         throw new ApiError(409, 'The booking time has passed; it can no longer be accepted', undefined, 'BOOKING_EXPIRED');
       }
+      await assertSlotFree(
+        tx,
+        { providerId: profile.id, scheduledAt: booking.scheduledAt, bookingId: booking.id },
+        settings,
+        'You already have an accepted booking around this time'
+      );
       const listing = await assertStillBookable(tx, booking, profile.id);
       await assertCoverageValid(prisma, booking, listing, deps);
     }
     const updated = await tx.serviceBooking.updateMany({
-      where: { id: booking.id, providerId: profile.id, status: booking.status },
+      where: { id: booking.id, providerId: profile.id, status: booking.status, scheduledAt: booking.scheduledAt },
       data: { status: rule.to, respondedAt: now, statusReason: action === 'REJECT' ? reason : null },
     });
     if (updated.count !== 1) throw statusChanged();
@@ -447,29 +554,31 @@ const decide = async ({ userId, bookingId, action, reason = null }, deps = {}) =
     });
     return tx.serviceBooking.findFirst({ where: { id: booking.id, providerId: profile.id } });
   });
-  const events = await loadBookingEvents(prisma, row.id);
-  return rules.toProviderBookingDto(row, { now, events });
+  await notifyBooking(rule.to, row, { ...deps, prisma });
+  return providerDetail(prisma, row, { now });
 };
 
 const accept = (args, deps) => decide({ ...args, action: 'ACCEPT' }, deps);
 const reject = (args, deps) => decide({ ...args, action: 'REJECT' }, deps);
 
-const transitionExecution = async ({ userId, bookingId, action, note = null }, deps = {}) => {
+// fields(booking, now): extra columns to set; it may throw to refuse the change.
+const transitionExecution = async ({ userId, bookingId, action, note = null, fields = () => ({}), notification }, deps = {}) => {
   const prisma = deps.prisma || getPrisma();
   const now = deps.now ? deps.now() : new Date();
   const rule = rules.TRANSITIONS[action];
   const profile = await getProviderProfile(prisma, userId);
-  await assertProviderEligible(prisma, userId, profile);
+  // Giving a booking back stays possible for a provider whose approval was withdrawn.
+  if (action !== 'PROVIDER_CANCEL') await assertProviderEligible(prisma, userId, profile);
   const actorUserId = BigInt(userId);
 
   const row = await prisma.$transaction(async (tx) => {
     const booking = await tx.serviceBooking.findFirst({ where: { id: BigInt(bookingId), providerId: profile.id } });
     if (!booking) throw bookingNotFound();
-    if (!rule.from.includes(booking.status)) throw invalidTransition(booking.status, action);
+    if (!rule.from.includes(booking.status)) throw invalidTransition(booking.status, action.replace('PROVIDER_', ''));
 
     const updated = await tx.serviceBooking.updateMany({
-      where: { id: booking.id, providerId: profile.id, status: booking.status },
-      data: { status: rule.to, statusReason: note },
+      where: { id: booking.id, providerId: profile.id, status: booking.status, quotedAmount: booking.quotedAmount },
+      data: { status: rule.to, statusReason: note, ...fields(booking, now) },
     });
     if (updated.count !== 1) throw statusChanged();
     await tx.serviceBookingEvent.create({
@@ -485,11 +594,55 @@ const transitionExecution = async ({ userId, bookingId, action, note = null }, d
     });
     return tx.serviceBooking.findFirst({ where: { id: booking.id, providerId: profile.id } });
   });
-  const events = await loadBookingEvents(prisma, row.id);
-  return rules.toProviderBookingDto(row, { now, events });
+  await notifyBooking(notification, row, { ...deps, prisma });
+  return providerDetail(prisma, row, { now });
 };
 
-const start = (args, deps) => transitionExecution({ ...args, action: 'START' }, deps);
+const start = ({ userId, bookingId }, deps) => transitionExecution({ userId, bookingId, action: 'START', notification: 'STARTED' }, deps);
+
+// The provider writes the total the customer pays in cash. No online payment or commission yet.
+const finalAmountFor = (booking, finalAmount) => {
+  const free = booking.pricingModel === 'FREE';
+  const refuse = (message) => new ApiError(400, message, [{ field: 'finalAmount', message }], 'INVALID_FINAL_AMOUNT');
+  if (free) {
+    if (finalAmount && Number(finalAmount) !== 0) throw refuse('This is a free service; the final amount must be 0');
+    return '0.00';
+  }
+  if (!finalAmount || Number(finalAmount) <= 0) throw refuse('Enter the final amount (more than 0)');
+  return finalAmount;
+};
+
+// A QUOTE booking: the accepted quote, or less when the provider asks for less.
+const completionAmount = (booking, finalAmount) => {
+  if (booking.pricingModel !== 'QUOTE') return finalAmountFor(booking, finalAmount);
+  const quoted = rules.money(booking.quotedAmount);
+  if (quoted === null) throw new ApiError(409, 'The customer has not accepted a quote yet', undefined, 'QUOTE_NOT_ACCEPTED');
+  const amount = finalAmountFor(booking, finalAmount || quoted);
+  if (Number(amount) > Number(quoted)) {
+    const message = `The accepted quote is ${quoted}. Send a new quote for a higher amount.`;
+    throw new ApiError(400, message, [{ field: 'finalAmount', message }], 'INVALID_FINAL_AMOUNT');
+  }
+  return amount;
+};
+
+const complete = ({ userId, bookingId, finalAmount, note = null }, deps) =>
+  transitionExecution(
+    { userId, bookingId, note, action: 'COMPLETE', notification: 'COMPLETED', fields: (b) => ({ finalAmount: completionAmount(b, finalAmount) }) },
+    deps
+  );
+
+const cancelByProvider = ({ userId, bookingId, reason }, deps) =>
+  transitionExecution(
+    {
+      userId,
+      bookingId,
+      note: reason,
+      action: 'PROVIDER_CANCEL',
+      notification: 'CANCELLED_BY_PROVIDER',
+      fields: (b, now) => ({ cancelledAt: now, cancelledBy: 'PROVIDER' }),
+    },
+    deps
+  );
 
 const updateProgress = async ({ userId, bookingId, note }, deps = {}) => {
   const prisma = deps.prisma || getPrisma();
@@ -521,8 +674,68 @@ const updateProgress = async ({ userId, bookingId, note }, deps = {}) => {
     });
     return tx.serviceBooking.findFirst({ where: { id: booking.id, providerId: profile.id } });
   });
-  const events = await loadBookingEvents(prisma, row.id);
-  return rules.toProviderBookingDto(row, { now, events });
+  return providerDetail(prisma, row, { now });
+};
+
+// ---- Customer: another time ---------------------------------------------------------
+const assertCustomerCanChange = (booking, now, settings, action) => {
+  const check = rules.cancellationCheck(booking, now, settings);
+  if (check.allowed) return;
+  if (check.reason === 'CANCELLATION_WINDOW_CLOSED') {
+    throw new ApiError(
+      409,
+      `An accepted booking can be ${action === 'CANCEL' ? 'cancelled' : 'moved'} until ${settings.cancelCutoffMinutes} minutes before its start time`,
+      { cancelDeadline: check.deadline.toISOString() },
+      'CANCELLATION_WINDOW_CLOSED'
+    );
+  }
+  throw invalidTransition(booking.status, action);
+};
+
+const reschedule = async ({ userId, bookingId, scheduledAt }, deps = {}) => {
+  const prisma = deps.prisma || getPrisma();
+  const now = deps.now ? deps.now() : new Date();
+  const settings = await rules.loadBookingSettings({ ...deps, prisma });
+  const customerId = BigInt(userId);
+
+  const row = await prisma.$transaction(async (tx) => {
+    await lockCustomer(tx, customerId);
+    const booking = await tx.serviceBooking.findFirst({ where: { id: BigInt(bookingId), customerId } });
+    if (!booking) throw bookingNotFound();
+    assertCustomerCanChange(booking, now, settings, 'RESCHEDULE');
+    assertSchedule(scheduledAt, now, settings);
+    const previous = new Date(booking.scheduledAt);
+    if (previous.getTime() === scheduledAt.getTime()) {
+      throw new ApiError(400, 'Choose a different time', [{ field: 'scheduledAt', message: 'Same time as now' }], 'SAME_BOOKING_TIME');
+    }
+    const duplicate = await tx.serviceBooking.findFirst({
+      where: { customerId, serviceId: booking.serviceId, scheduledAt, status: { in: rules.OPEN_STATUSES } },
+      select: { id: true },
+    });
+    if (duplicate) throw new ApiError(409, 'You already have a booking with this provider at this time', undefined, 'DUPLICATE_BOOKING');
+    await assertWithinHours(tx, { providerId: booking.providerId, scheduledAt });
+    await assertSlotFree(tx, { providerId: booking.providerId, scheduledAt, bookingId: booking.id }, settings, SLOT_TAKEN);
+
+    const updated = await tx.serviceBooking.updateMany({
+      where: { id: booking.id, customerId, status: booking.status, scheduledAt: booking.scheduledAt },
+      data: { scheduledAt, status: 'REQUESTED', respondedAt: null, statusReason: null },
+    });
+    if (updated.count !== 1) throw statusChanged();
+    await tx.serviceBookingEvent.create({
+      data: eventData({
+        bookingId: booking.id,
+        eventType: rules.EVENT_TYPES.RESCHEDULED,
+        fromStatus: booking.status,
+        toStatus: 'REQUESTED',
+        actorUserId: customerId,
+        actorRole: 'CUSTOMER',
+        metadata: { previousScheduledAt: previous.toISOString(), scheduledAt: scheduledAt.toISOString() },
+      }),
+    });
+    return tx.serviceBooking.findFirst({ where: { id: booking.id, customerId } });
+  });
+  await notifyBooking('RESCHEDULED', row, { ...deps, prisma });
+  return customerDetail(prisma, row, { now, settings });
 };
 
 // ---- Customer cancellation --------------------------------------------------------
@@ -538,18 +751,7 @@ const cancel = async ({ userId, bookingId, reason = null }, deps = {}) => {
     if (!booking) throw bookingNotFound();
     // Repeated cancel (e.g. a network retry): nothing changes, no second event.
     if (booking.status === 'CANCELLED') return { row: booking, alreadyCancelled: true };
-    const check = rules.cancellationCheck(booking, now, settings);
-    if (!check.allowed) {
-      if (check.reason === 'CANCELLATION_WINDOW_CLOSED') {
-        throw new ApiError(
-          409,
-          `An accepted booking can be cancelled until ${settings.cancelCutoffMinutes} minutes before its start time`,
-          { cancelDeadline: check.deadline.toISOString() },
-          'CANCELLATION_WINDOW_CLOSED'
-        );
-      }
-      throw invalidTransition(booking.status, 'CANCEL');
-    }
+    assertCustomerCanChange(booking, now, settings, 'CANCEL');
     const updated = await tx.serviceBooking.updateMany({
       where: { id: booking.id, customerId, status: booking.status },
       data: { status: rule.to, cancelledAt: now, cancelledBy: 'CUSTOMER', statusReason: reason },
@@ -568,7 +770,8 @@ const cancel = async ({ userId, bookingId, reason = null }, deps = {}) => {
     });
     return { row: await tx.serviceBooking.findFirst({ where: { id: booking.id, customerId } }), alreadyCancelled: false };
   });
-  return { booking: rules.toCustomerBookingDto(result.row, { now, settings }), alreadyCancelled: result.alreadyCancelled };
+  if (!result.alreadyCancelled) await notifyBooking('CANCELLED_BY_CUSTOMER', result.row, { ...deps, prisma });
+  return { booking: await customerView(prisma, result.row, { now, settings }), alreadyCancelled: result.alreadyCancelled };
 };
 
 module.exports = {
@@ -582,6 +785,22 @@ module.exports = {
   reject,
   start,
   updateProgress,
+  complete,
+  cancelByProvider,
+  reschedule,
+  customerDetail,
+  providerDetail,
+  loadPayments,
+  loadReview,
+  loadBookingEvents,
+  countUnread,
+  lockBooking,
+  lockProvider,
+  eventData,
+  finalAmountFor,
+  bookingNotFound,
+  invalidTransition,
+  statusChanged,
   bookabilityReasons,
   assertSchedule,
   newBookingCode,

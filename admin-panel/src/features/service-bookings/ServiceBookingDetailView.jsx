@@ -10,6 +10,7 @@ import { PageHeader } from "@/components/common/PageHeader";
 import { StatusBadge } from "@/components/common/StatusBadge";
 import { formatDateTime } from "@/features/users/user-filters";
 import { getServiceBooking, serviceBookingKeys } from "@/lib/api/service-bookings";
+import { BookingActions } from "./BookingActions";
 import {
   BOOKING_STATUS_TONES,
   PAGE_HREF,
@@ -120,8 +121,10 @@ export function ServiceBookingDetailView({ bookingId }) {
 
       <p role="note" className="flex items-center gap-2 rounded-lg border border-border bg-muted/50 px-3 py-2 text-sm text-muted-foreground">
         <Info className="size-4 shrink-0" aria-hidden="true" />
-        This page is read-only. Booking decisions are made by the customer and the provider in the app.
+        The customer and the provider manage the booking in the app. Use the actions here only to settle a problem.
       </p>
+
+      <BookingActions booking={booking} />
 
       <div className="grid gap-6 lg:grid-cols-3">
         <div className="space-y-6 lg:col-span-2">
@@ -143,6 +146,11 @@ export function ServiceBookingDetailView({ bookingId }) {
                 <Field label="Currency">{pricing.currency}</Field>
                 {pricing.quotedAmount != null && <Field label="Quoted amount">{money(pricing.quotedAmount, pricing.currency)}</Field>}
                 {pricing.finalAmount != null && <Field label="Final amount">{money(pricing.finalAmount, pricing.currency)}</Field>}
+                {booking.payment && (
+                  <Field label="Cash payment">
+                    {booking.payment.status === "PAID" ? `${money(booking.payment.amount, pricing.currency)} received ${formatDateTime(booking.payment.paidAt)}` : "Not confirmed by the provider yet"}
+                  </Field>
+                )}
                 <Field label="Created">{formatDateTime(booking.createdAt)}</Field>
                 <Field label="Last updated">{formatDateTime(booking.updatedAt)}</Field>
                 {booking.respondedAt && <Field label="Provider responded">{formatDateTime(booking.respondedAt)}</Field>}
@@ -156,6 +164,18 @@ export function ServiceBookingDetailView({ bookingId }) {
               </div>
             </CardContent>
           </Card>
+
+          {booking.review && (
+            <Card>
+              <CardHeader>
+                <CardTitle>Customer review</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <p className="text-sm font-medium text-foreground">{booking.review.rating} out of 5</p>
+                <p className="mt-1 text-sm whitespace-pre-wrap text-foreground">{booking.review.comment || "No comment"}</p>
+              </CardContent>
+            </Card>
+          )}
 
           <Card>
             <CardHeader>

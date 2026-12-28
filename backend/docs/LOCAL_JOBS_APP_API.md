@@ -440,6 +440,8 @@ Notices are written by the admin team in the admin panel (**Govt Jobs & Exams**)
 | `JOB_APPLICATION_WITHDRAWN` | Poster | Applicants of `data.jobPublicId` |
 | `JOB_APPROVED` / `JOB_REJECTED` / `JOB_CLOSED` | Poster | My posted job (`data.jobPublicId`) |
 
+The list also contains service booking notifications (`BOOKING_…`, see `API_DOCUMENTATION.md`); ignore types you do not know.
+
 These are in-app notifications (stored on the server). Poll `unreadCount` when the app opens or the Local Jobs screen is shown. The types above are not sent as push notifications.
 
 ### Push notifications: Government Jobs & Exams

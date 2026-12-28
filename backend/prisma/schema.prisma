@@ -926,6 +926,25 @@ model ProviderEarning {
 }
 
 /// @check chk_provider_base_location_pair: `base_latitude` is null and `base_longitude` is null or `base_latitude` is not null and `base_longitude` is not null
+/// Weekly working hours of a provider in India time, at most one row per weekday. No rows:
+/// bookable at any time; a weekday without a row (when others exist) is a day off.
+/// @check chk_provider_working_hours_day: `weekday` <= 6
+/// @check chk_provider_working_hours_time: `start_minute` < `end_minute` and `end_minute` <= 1440
+model ProviderWorkingHour {
+  id          BigInt          @id @default(autoincrement()) @db.UnsignedBigInt
+  providerId  BigInt          @map("provider_id") @db.UnsignedBigInt
+  /// 0 = Sunday ... 6 = Saturday
+  weekday     Int             @db.UnsignedTinyInt
+  /// Minutes after midnight, 0-1440; bookings start from start_minute and before end_minute.
+  startMinute Int             @map("start_minute") @db.UnsignedSmallInt
+  endMinute   Int             @map("end_minute") @db.UnsignedSmallInt
+  createdAt   DateTime        @default(now()) @map("created_at")
+  provider    ProviderProfile @relation(fields: [providerId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_provider_working_hours_provider")
+
+  @@unique([providerId, weekday], map: "uq_provider_working_hours_day")
+  @@map("provider_working_hours")
+}
+
 model ProviderProfile {
   id                    BigInt                            @id @default(autoincrement()) @db.UnsignedBigInt
   userId                BigInt                            @unique(map: "user_id") @map("user_id") @db.UnsignedBigInt
@@ -960,6 +979,7 @@ model ProviderProfile {
   updatedAt             DateTime                          @default(now()) @map("updated_at")
   availability          ProviderAvailability?
   providerDocuments     ProviderDocument[]
+  workingHours          ProviderWorkingHour[]
   user                  User                              @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_provider_profiles_user")
   serviceCategory       Category?                         @relation(fields: [serviceCategoryId], references: [id], onDelete: SetNull, onUpdate: Restrict, map: "fk_provider_profiles_service_category")
   requestedServices     ProviderRequestedService[]

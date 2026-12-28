@@ -10,7 +10,7 @@ export const instant = false;
 
 export const metadata = { title: PAGE_TITLE };
 
-// Read-only view: services.approve (Super Admins have every permission).
+// Bookings and support actions: services.approve (Super Admins have every permission).
 export default function ServiceBookingsPage() {
   return (
     <PermissionGuard anyOf={[PERMISSIONS.SERVICES_APPROVE]}>

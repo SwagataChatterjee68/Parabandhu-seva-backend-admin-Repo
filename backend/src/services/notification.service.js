@@ -6,7 +6,7 @@
 const ApiError = require('../utils/ApiError');
 const { getPrisma } = require('../config/prisma');
 
-/** Notification types used by Local Jobs. */
+/** Notification types: Local Jobs and service bookings. */
 const NOTIFICATION_TYPES = {
   JOB_APPLICATION_RECEIVED: 'JOB_APPLICATION_RECEIVED', // to the poster: someone applied
   JOB_APPLICATION_STATUS: 'JOB_APPLICATION_STATUS', // to the applicant: shortlisted / interview / selected / rejected
@@ -15,6 +15,25 @@ const NOTIFICATION_TYPES = {
   JOB_REJECTED: 'JOB_REJECTED', // to the poster: admin rejected the job
   JOB_CLOSED: 'JOB_CLOSED', // to the poster: admin closed the job
   JOB_ALERT_MATCH: 'JOB_ALERT_MATCH', // to a job seeker: a new job matches an alert
+  // Service bookings (bookingNotification.service.js)
+  BOOKING_REQUESTED: 'BOOKING_REQUESTED', // to the provider
+  BOOKING_ACCEPTED: 'BOOKING_ACCEPTED', // to the customer
+  BOOKING_REJECTED: 'BOOKING_REJECTED', // to the customer
+  BOOKING_STARTED: 'BOOKING_STARTED', // to the customer
+  BOOKING_COMPLETED: 'BOOKING_COMPLETED', // to the customer
+  BOOKING_CANCELLED_BY_PROVIDER: 'BOOKING_CANCELLED_BY_PROVIDER', // to the customer
+  BOOKING_CANCELLED_BY_CUSTOMER: 'BOOKING_CANCELLED_BY_CUSTOMER', // to the provider
+  BOOKING_CANCELLED_BY_ADMIN: 'BOOKING_CANCELLED_BY_ADMIN', // to both
+  BOOKING_COMPLETED_BY_ADMIN: 'BOOKING_COMPLETED_BY_ADMIN', // to both
+  BOOKING_AMOUNT_CORRECTED: 'BOOKING_AMOUNT_CORRECTED', // to both
+  BOOKING_RESCHEDULED: 'BOOKING_RESCHEDULED', // to the provider
+  BOOKING_QUOTE_SENT: 'BOOKING_QUOTE_SENT', // to the customer
+  BOOKING_QUOTE_ACCEPTED: 'BOOKING_QUOTE_ACCEPTED', // to the provider
+  BOOKING_QUOTE_REJECTED: 'BOOKING_QUOTE_REJECTED', // to the provider
+  BOOKING_CASH_RECEIVED: 'BOOKING_CASH_RECEIVED', // to the customer
+  BOOKING_REVIEWED: 'BOOKING_REVIEWED', // to the provider
+  BOOKING_DISPUTED: 'BOOKING_DISPUTED', // to the provider
+  BOOKING_DISPUTE_RESOLVED: 'BOOKING_DISPUTE_RESOLVED', // to both
 };
 
 const toRow = ({ userId, type, title, body, data }) => ({

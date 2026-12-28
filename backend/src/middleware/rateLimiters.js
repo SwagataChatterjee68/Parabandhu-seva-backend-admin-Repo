@@ -14,7 +14,7 @@
 //   1. A request matching one of the DEDICATED_ROUTES below (exact method + exact
 //      path) AND carrying a correctly signed app access token is counted ONLY by
 //      that route's own per-user limiter (discovery, availability read/write,
-//      heartbeat). It does not use up the general limit.
+//      heartbeat, booking chat). It does not use up the general limit.
 //   2. Every other /api request - including anonymous or forged-token requests
 //      to the dedicated paths - is counted by the general (global) limiter, as
 //      before: per user when signed in, otherwise per IP.
@@ -101,6 +101,9 @@ const DEDICATED_ROUTES = Object.freeze([
   { limiter: 'availabilityRead', methods: ['GET', 'HEAD'], pattern: /^\/api\/provider\/availability\/?$/i },
   { limiter: 'availabilityWrite', methods: ['PATCH'], pattern: /^\/api\/provider\/availability\/?$/i },
   { limiter: 'heartbeat', methods: ['POST'], pattern: /^\/api\/provider\/availability\/heartbeat\/?$/i },
+  { limiter: 'chatRead', methods: ['GET', 'HEAD'], pattern: /^\/api\/(customer|provider)\/bookings\/[^/]+\/messages\/?$/i },
+  { limiter: 'chatRead', methods: ['POST'], pattern: /^\/api\/(customer|provider)\/bookings\/[^/]+\/messages\/read\/?$/i },
+  { limiter: 'chatSend', methods: ['POST'], pattern: /^\/api\/(customer|provider)\/bookings\/[^/]+\/messages\/?$/i },
 ]);
 
 // Name of the dedicated limiter for this request, or null (-> general limiter).
@@ -279,6 +282,23 @@ const createRateLimiters = (rl = config.rateLimit, { store } = {}) => {
       limit: rl.heartbeatMax,
       keyGenerator: userKey,
       message: 'Too many heartbeat requests. Please wait a moment and try again.',
+    }),
+    // GET .../bookings/:id/messages and POST .../messages/read - 60 / minute per user
+    // (an open chat polls every few seconds).
+    chatRead: b({
+      name: 'chat-read',
+      windowMs: rl.chatReadWindowMs,
+      limit: rl.chatReadMax,
+      keyGenerator: userKey,
+      message: 'Too many chat requests. Please wait a moment and try again.',
+    }),
+    // POST .../bookings/:id/messages - 20 / minute per user (each one is a push).
+    chatSend: b({
+      name: 'chat-send',
+      windowMs: rl.chatSendWindowMs,
+      limit: rl.chatSendMax,
+      keyGenerator: userKey,
+      message: 'You are sending messages too fast. Please wait a moment and try again.',
     }),
   };
 

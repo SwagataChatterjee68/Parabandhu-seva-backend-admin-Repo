@@ -23,6 +23,8 @@ for (const key of [
   'RATE_LIMIT_AVAILABILITY_READ_WINDOW_MS', 'RATE_LIMIT_AVAILABILITY_READ_MAX',
   'RATE_LIMIT_AVAILABILITY_WRITE_WINDOW_MS', 'RATE_LIMIT_AVAILABILITY_WRITE_MAX',
   'RATE_LIMIT_HEARTBEAT_WINDOW_MS', 'RATE_LIMIT_HEARTBEAT_MAX',
+  'RATE_LIMIT_CHAT_READ_WINDOW_MS', 'RATE_LIMIT_CHAT_READ_MAX',
+  'RATE_LIMIT_CHAT_SEND_WINDOW_MS', 'RATE_LIMIT_CHAT_SEND_MAX',
   'REDIS_URL',
 ]) {
   process.env[key] = '';
@@ -102,6 +104,10 @@ const SMALL = {
   availabilityWriteWindowMs: 60000,
   heartbeatMax: 2,
   heartbeatWindowMs: 60000,
+  chatReadMax: 3,
+  chatReadWindowMs: 60000,
+  chatSendMax: 2,
+  chatSendWindowMs: 60000,
 };
 const stubApp = ({ trustProxy = false, limits = SMALL } = {}) => {
   const limiters = createRateLimiters({ ...config.rateLimit, ...limits }, { store: () => undefined });
@@ -118,6 +124,8 @@ const stubApp = ({ trustProxy = false, limits = SMALL } = {}) => {
   r.get('/provider/availability', ok);
   r.patch('/provider/availability', ok);
   r.post('/provider/availability/heartbeat', ok);
+  r.get('/customer/bookings/:id/messages', ok);
+  r.post('/customer/bookings/:id/messages', ok);
   r.get('/provider/services', ok);
   r.get('/provider/service-areas', ok);
   r.get('/users/me', ok);
@@ -131,7 +139,7 @@ const DISCOVERY = `/api/services/${SVC}/providers`;
 // ---------- configuration ----------
 
 describe('Rate-limit configuration', () => {
-  test('defaults: general 100 / 15 min; discovery 60 / min; availability read 30, write 10, heartbeat 6 per minute', () => {
+  test('defaults: general 100 / 15 min; discovery 60 / min; availability read 30, write 10, heartbeat 6, chat 60 / 20 per minute', () => {
     const rl = config.rateLimit;
     assert.equal(rl.globalMax, 100);
     assert.equal(rl.globalWindowMs, 15 * 60 * 1000);
@@ -143,6 +151,7 @@ describe('Rate-limit configuration', () => {
     assert.equal(rl.availabilityWriteWindowMs, 60 * 1000);
     assert.equal(rl.heartbeatMax, 6);
     assert.equal(rl.heartbeatWindowMs, 60 * 1000);
+    assert.deepEqual([rl.chatReadMax, rl.chatReadWindowMs, rl.chatSendMax, rl.chatSendWindowMs], [60, 60000, 20, 60000]);
     assert.deepEqual(config.rateLimitProblems(rl), []);
   });
 
@@ -198,11 +207,18 @@ describe('Dedicated routes: exact method + path only', () => {
   });
   const t = appToken('u-match');
 
-  test('exactly four dedicated endpoints exist', () => {
-    assert.deepEqual(DEDICATED_ROUTES.map((r) => r.limiter), ['discovery', 'availabilityRead', 'availabilityWrite', 'heartbeat']);
+  test('only discovery, availability, heartbeat and booking chat are dedicated', () => {
+    assert.deepEqual(DEDICATED_ROUTES.map((r) => r.limiter), ['discovery', 'availabilityRead', 'availabilityWrite', 'heartbeat', 'chatRead', 'chatRead', 'chatSend']);
   });
 
-  test('matches the four endpoints for a signed-in app user', () => {
+  test('matches the dedicated endpoints for a signed-in app user', () => {
+    for (const side of ['customer', 'provider']) {
+      assert.equal(dedicatedLimiterFor(req('GET', `/${side}/bookings/12/messages`, t)), 'chatRead');
+      assert.equal(dedicatedLimiterFor(req('POST', `/${side}/bookings/12/messages/read`, t)), 'chatRead');
+      assert.equal(dedicatedLimiterFor(req('POST', `/${side}/bookings/12/messages`, t)), 'chatSend');
+      assert.equal(dedicatedLimiterFor(req('GET', `/${side}/bookings/12`, t)), null);
+    }
+    assert.equal(dedicatedLimiterFor(req('POST', '/customer/bookings/12/messages')), null, 'not signed in');
     assert.equal(dedicatedLimiterFor(req('GET', `/services/${SVC}/providers`, t)), 'discovery');
     assert.equal(dedicatedLimiterFor(req('GET', '/provider/availability', t)), 'availabilityRead');
     assert.equal(dedicatedLimiterFor(req('PATCH', '/provider/availability', t)), 'availabilityWrite');
@@ -482,6 +498,14 @@ describe('Provider availability limits', () => {
     assert.equal(blocked.status, 429);
     assert.match(blocked.body.message, /heartbeat/);
     assert.equal((await beat()).status, 429);
+  });
+
+  test('an open chat does not use up the general limit; sending is limited on its own', async () => {
+    const token = appToken('chat-a');
+    const path = '/api/customer/bookings/12/messages';
+    assert.deepEqual(await repeat(4, () => call(api.base, 'GET', path, { token })), [200, 200, 200, 429]);
+    assert.deepEqual(await repeat(3, () => call(api.base, 'POST', path, { token, body: {} })), [200, 200, 429]);
+    assert.deepEqual(await repeat(5, () => call(api.base, 'GET', '/api/provider/services', { token })), times(5, 200));
   });
 
   test('availability traffic does not use up the general limit; other provider APIs keep it', async () => {

@@ -10,7 +10,13 @@ const { discoverySettingsSchema } = require('../services/discovery/settings');
 const { emptyQuery, emptyBody } = require('../validators/provider.validators');
 const jobController = require('../controllers/adminJob.controller');
 const bookingController = require('../controllers/adminServiceBooking.controller');
-const { adminBookingListQuery, adminBookingParams, bookingSettingsBody } = require('../validators/adminServiceBooking.validators');
+const {
+  adminBookingListQuery,
+  adminBookingParams,
+  adminCancelBookingBody,
+  adminBookingAmountBody,
+  bookingSettingsBody,
+} = require('../validators/adminServiceBooking.validators');
 const coverageController = require('../controllers/adminProviderCoverage.controller');
 const {
   coverageSettingsBody,
@@ -204,8 +210,8 @@ router.put('/settings/discovery', requireSuperAdmin, validate({ body: discoveryS
 router.get('/settings/privacy-policy', validate({ query: emptyQuery }), privacyPolicyController.getForAdmin);
 router.put('/settings/privacy-policy', requireSuperAdmin, validate({ body: privacyPolicyBody }), privacyPolicyController.update);
 
-// Service bookings (Phase 6.8A): READ-ONLY for admins (no booking action exists here).
-// Same access model as the rest of Service Management: services.approve to read,
+// Service bookings (Phase 6.8A) with support actions (cancel, complete, correct the amount).
+// Same access model as the rest of Service Management: services.approve to read and act,
 // Super Admin to change the booking cancellation setting.
 router.get(
   '/service-bookings',
@@ -218,6 +224,36 @@ router.get(
   requirePermission('services.approve'),
   validate({ params: adminBookingParams, query: emptyQuery }),
   bookingController.getBooking
+);
+router.post(
+  '/service-bookings/:bookingId/cancel',
+  requirePermission('services.approve'),
+  validate({ params: adminBookingParams, body: adminCancelBookingBody }),
+  bookingController.cancelBooking
+);
+router.post(
+  '/service-bookings/:bookingId/complete',
+  requirePermission('services.approve'),
+  validate({ params: adminBookingParams, body: adminBookingAmountBody }),
+  bookingController.completeBooking
+);
+router.patch(
+  '/service-bookings/:bookingId/final-amount',
+  requirePermission('services.approve'),
+  validate({ params: adminBookingParams, body: adminBookingAmountBody }),
+  bookingController.correctBookingAmount
+);
+router.post(
+  '/service-bookings/:bookingId/resolve-dispute',
+  requirePermission('services.approve'),
+  validate({ params: adminBookingParams, body: adminBookingAmountBody }),
+  bookingController.resolveBookingDispute
+);
+router.delete(
+  '/service-bookings/:bookingId/review',
+  requirePermission('services.approve'),
+  validate({ params: adminBookingParams, body: adminCancelBookingBody }),
+  bookingController.removeBookingReview
 );
 router.get(
   '/settings/service-booking',

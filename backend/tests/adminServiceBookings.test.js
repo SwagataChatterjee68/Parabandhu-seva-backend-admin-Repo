@@ -1,4 +1,4 @@
-// Phase 6.8A - Admin service booking management (read-only views + cancellation setting).
+// Phase 6.8A - Admin service booking management (views, support actions, cancellation setting).
 // NO DATABASE: runs under NODE_ENV=test, where every database entry point refuses to
 // connect (single-database policy). Prisma is replaced by an in-memory store; the
 // settings transaction imitates SELECT ... FOR UPDATE with a lock held until the
@@ -179,15 +179,15 @@ const makeDb = () => {
         return { ...b, events: ev };
       },
       update: async () => {
-        throw new Error('bookings are read-only for admins');
+        throw new Error('booking changed outside a transaction');
       },
       updateMany: async () => {
-        throw new Error('bookings are read-only for admins');
+        throw new Error('booking changed outside a transaction');
       },
     },
     serviceBookingEvent: {
       create: async () => {
-        throw new Error('events are read-only for admins');
+        throw new Error('event written outside a transaction');
       },
     },
     platformSetting: settingDelegate(false),
@@ -213,6 +213,63 @@ const makeDb = () => {
       }
     },
   };
+  // ---- Support actions: a transaction that may change bookings, undone on error ------
+  const notifications = [];
+  prisma.bookings = bookings;
+  prisma.events = events;
+  prisma.notifications = notifications;
+  prisma.notification = { create: async ({ data }) => notifications.push(data) };
+  const payments = [];
+  const reviews = [];
+  prisma.payments = payments;
+  prisma.reviews = reviews;
+  prisma.payment = { findMany: async ({ where }) => payments.filter((p) => where.referenceId.in.includes(p.referenceId)) };
+  prisma.review = { findUnique: async ({ where }) => reviews.find((r) => r.id === where.id) || null };
+  const listBookings = prisma.serviceBooking;
+  const detailFind = listBookings.findUnique;
+  listBookings.findUnique = async (args) => (args.select?.events ? detailFind(args) : bookings.find((b) => b.id === args.where.id) || null);
+  prisma.provider = provider;
+  prisma.providerProfile = { findUnique: async ({ where }) => (where.id === provider.id ? { userId: provider.userId } : null) };
+  const settingsTransaction = prisma.$transaction;
+  prisma.$transaction = (fn) =>
+    settingsTransaction(async (tx) => {
+      const before = bookings.map((b) => ({ ...b }));
+      const eventCount = events.length;
+      tx.serviceBooking = {
+        findUnique: async ({ where }) => {
+          const b = bookings.find((x) => x.id === where.id);
+          await new Promise((r) => setImmediate(r));
+          return b ? { ...b } : null;
+        },
+        updateMany: async ({ where, data }) => {
+          const b = bookings.find((x) => x.id === where.id && x.status === where.status && x.finalAmount === where.finalAmount);
+          if (b) Object.assign(b, data);
+          return { count: b ? 1 : 0 };
+        },
+      };
+      const settingsLock = tx.$queryRaw;
+      tx.$queryRaw = async (strings, ...values) => (strings.join('?').includes('platform_settings') ? settingsLock(strings, ...values) : []);
+      tx.payment = {
+        updateMany: async ({ where, data }) => payments.filter((p) => p.referenceId === where.referenceId).forEach((p) => Object.assign(p, data)),
+      };
+      tx.review = {
+        ...prisma.review,
+        delete: async ({ where }) => reviews.splice(reviews.findIndex((r) => r.id === where.id), 1),
+        aggregate: async () => ({ _count: { _all: reviews.length }, _avg: { rating: reviews.length ? reviews[0].rating : null } }),
+      };
+      tx.providerProfile = { update: async ({ data }) => Object.assign(provider, data) };
+      tx.serviceBookingEvent = {
+        findMany: async ({ where }) => events.filter((e) => e.bookingId === where.bookingId),
+        create: async ({ data }) => events.push({ id: BigInt(100 + events.length), createdAt: new Date(), actorUser: { publicId: pub(900), fullName: 'Admin One', deletedAt: null }, ...data }),
+      };
+      try {
+        return await fn(tx);
+      } catch (err) {
+        before.forEach((b, i) => Object.assign(bookings[i], b));
+        events.length = eventCount;
+        throw err;
+      }
+    });
   return prisma;
 };
 
@@ -648,6 +705,11 @@ describe('HTTP routes (stubbed admin login, in-memory Prisma)', () => {
     ['GET', '/api/admin/service-bookings'],
     ['GET', '/api/admin/service-bookings/1'],
     ['GET', '/api/admin/settings/service-booking'],
+    ['POST', '/api/admin/service-bookings/2/cancel', { reason: 'Provider is ill' }],
+    ['POST', '/api/admin/service-bookings/2/complete', { finalAmount: 500, reason: 'Work was done' }],
+    ['PATCH', '/api/admin/service-bookings/2/final-amount', { finalAmount: 500, reason: 'Typing mistake' }],
+    ['POST', '/api/admin/service-bookings/2/resolve-dispute', { reason: 'Both agreed' }],
+    ['DELETE', '/api/admin/service-bookings/2/review', { reason: 'Abusive words' }],
     ['PUT', '/api/admin/settings/service-booking', { cancelCutoffMinutes: 90, expectedVersion: 'default' }],
   ];
 
@@ -667,7 +729,7 @@ describe('HTTP routes (stubbed admin login, in-memory Prisma)', () => {
   test('403 for an admin without services.approve; settings save is Super Admin only', async () => {
     currentDb = makeDb();
     await withServer(async (server) => {
-      for (const [method, path, b] of ROUTES.slice(0, 3)) {
+      for (const [method, path, b] of ROUTES.slice(0, 8)) {
         const res = await call(server, method, path, { body: b, ...as('other') });
         assert.equal(res.status, 403, `${method} ${path}`);
         assert.equal(res.json.code, 'PERMISSION_DENIED');
@@ -681,7 +743,7 @@ describe('HTTP routes (stubbed admin login, in-memory Prisma)', () => {
     });
   });
 
-  test('services.approve admin: list, detail and settings (read-only view)', async () => {
+  test('services.approve admin: list, detail and settings', async () => {
     currentDb = makeDb();
     await withServer(async (server) => {
       const list = await call(server, 'GET', '/api/admin/service-bookings?status=ACCEPTED&pageSize=10', as('services'));
@@ -751,12 +813,105 @@ describe('HTTP routes (stubbed admin login, in-memory Prisma)', () => {
     rules.clearBookingSettingsCache();
   });
 
-  test('no admin route changes a booking (read-only): no POST / PATCH / PUT / DELETE on bookings', async () => {
+  test('support actions: complete, correct the amount, cancel; event, audit and both sides notified', async () => {
+    currentDb = makeDb();
+    audits.length = 0;
+    await withServer(async (server) => {
+      const url = (id, action) => `/api/admin/service-bookings/${id}/${action}`;
+      const done = await call(server, 'POST', url(2, 'complete'), { body: { finalAmount: 650, reason: 'Provider had no internet' }, ...as('services') });
+      assert.equal(done.status, 200, JSON.stringify(done.json));
+      assert.deepEqual([done.json.data.booking.status, done.json.data.booking.pricing.finalAmount], ['COMPLETED', '650.00']);
+      const ev = done.json.data.events.at(-1);
+      assert.deepEqual([ev.eventType, ev.fromStatus, ev.toStatus, ev.actorRole, ev.reason], ['BOOKING_COMPLETED', 'ACCEPTED', 'COMPLETED', 'ADMIN', 'Provider had no internet']);
+
+      const fixed = await call(server, 'PATCH', url(2, 'final-amount'), { body: { finalAmount: '560.00', reason: 'Typed 650 by mistake' }, ...as('services') });
+      assert.equal(fixed.status, 200);
+      assert.deepEqual([fixed.json.data.booking.status, fixed.json.data.booking.pricing.finalAmount], ['COMPLETED', '560.00']);
+      assert.equal(JSON.parse(currentDb.events.at(-1).metadata).finalAmountBefore, '650.00');
+
+      const cancelled = await call(server, 'POST', url(1, 'cancel'), { body: { reason: 'Duplicate request' }, ...as('services') });
+      assert.deepEqual([cancelled.json.data.booking.status, cancelled.json.data.booking.cancelledBy, cancelled.json.data.booking.statusReason], ['CANCELLED', 'ADMIN', 'Duplicate request']);
+    });
+    assert.deepEqual(audits.map((a) => [a.adminUserId, a.action, a.targetId]), [
+      [2, 'SERVICE_BOOKING_COMPLETED', 2],
+      [2, 'SERVICE_BOOKING_AMOUNT_CORRECTED', 2],
+      [2, 'SERVICE_BOOKING_CANCELLED', 1],
+    ]);
+    assert.deepEqual(currentDb.notifications.map((n) => [n.userId, n.notificationType]), [
+      [501n, 'BOOKING_COMPLETED_BY_ADMIN'],
+      [601n, 'BOOKING_COMPLETED_BY_ADMIN'],
+      [501n, 'BOOKING_AMOUNT_CORRECTED'],
+      [601n, 'BOOKING_AMOUNT_CORRECTED'],
+      [501n, 'BOOKING_CANCELLED_BY_ADMIN'],
+      [601n, 'BOOKING_CANCELLED_BY_ADMIN'],
+    ]);
+    assert.match(currentDb.notifications[2].body, /now INR 560\.00\. Reason: Typed 650 by mistake/);
+  });
+
+  test('support actions: wrong status 409, bad input 400, unknown 404; nothing is changed', async () => {
+    currentDb = makeDb();
+    audits.length = 0;
+    const snapshot = () => JSON.stringify(currentDb.bookings.map((b) => [b.status, b.statusReason, String(b.finalAmount)]));
+    const before = snapshot();
+    const reason = 'Good reason';
+    await withServer(async (server) => {
+      for (const [method, path, b, status, code] of [
+        ['POST', '3/cancel', { reason }, 409, 'INVALID_BOOKING_TRANSITION'],
+        ['POST', '1/complete', { finalAmount: 5, reason }, 409, 'INVALID_BOOKING_TRANSITION'],
+        ['PATCH', '2/final-amount', { finalAmount: 5, reason }, 409, 'INVALID_BOOKING_TRANSITION'],
+        ['POST', '2/complete', { reason }, 400, 'INVALID_FINAL_AMOUNT'],
+        ['POST', '2/complete', { finalAmount: -5, reason }, 400, 'VALIDATION_ERROR'],
+        ['POST', '2/cancel', {}, 400, 'VALIDATION_ERROR'],
+        ['POST', '2/cancel', { reason: 'no' }, 400, 'VALIDATION_ERROR'],
+        ['POST', '2/cancel', { reason, status: 'COMPLETED' }, 400, 'VALIDATION_ERROR'],
+        ['POST', '999/cancel', { reason }, 404, 'BOOKING_NOT_FOUND'],
+      ]) {
+        const res = await call(server, method, `/api/admin/service-bookings/${path}`, { body: b, ...as('super') });
+        assert.deepEqual([res.status, res.json.code], [status, code], `${method} ${path}`);
+      }
+    });
+    assert.equal(snapshot(), before);
+    assert.deepEqual([audits.length, currentDb.notifications.length, currentDb.events.length], [0, 0, 4]);
+  });
+
+  test('complaint settled, cash record follows a corrected amount, review removed', async () => {
+    currentDb = makeDb();
+    audits.length = 0;
+    const b = currentDb.bookings.find((x) => x.id === 2n);
+    Object.assign(b, { status: 'DISPUTED', finalAmount: dec('650.00'), statusReason: 'Still leaking' });
+    currentDb.payments.push({ referenceId: 2n, amount: dec('650.00'), paidAt: new Date('2026-12-21T09:00:00Z') });
+    currentDb.reviews.push({ id: 7n, rating: 1, comment: 'rude words', targetUserId: 601n, createdAt: new Date('2026-12-21T10:00:00Z') });
+    currentDb.events.push({ id: 50n, bookingId: 2n, eventType: 'BOOKING_REVIEWED', fromStatus: 'COMPLETED', toStatus: 'COMPLETED', actorUserId: 501n, actorRole: 'CUSTOMER', reason: null, metadata: '{"reviewId":7}', createdAt: new Date('2026-12-21T10:00:00Z'), actorUser: null });
+    await withServer(async (server) => {
+      const url = (action) => `/api/admin/service-bookings/2/${action}`;
+      const detail = (await call(server, 'GET', '/api/admin/service-bookings/2', as('services'))).json.data;
+      assert.deepEqual([detail.booking.payment.status, detail.booking.review.comment], ['PAID', 'rude words']);
+      assert.equal(JSON.stringify(detail.events).includes('reviewId'), false);
+
+      const settled = await call(server, 'POST', url('resolve-dispute'), { body: { finalAmount: 0, reason: 'Provider gave the money back' }, ...as('services') });
+      assert.equal(settled.status, 200, JSON.stringify(settled.json));
+      assert.deepEqual([settled.json.data.booking.status, settled.json.data.booking.pricing.finalAmount, settled.json.data.booking.payment.amount], ['COMPLETED', '0.00', '650.00']);
+      assert.equal((await call(server, 'POST', url('resolve-dispute'), { body: { reason: 'Second time' }, ...as('services') })).status, 409);
+
+      const corrected = await call(server, 'PATCH', url('final-amount'), { body: { finalAmount: 300, reason: 'Agreed on 300' }, ...as('services') });
+      assert.equal(corrected.json.data.booking.payment.amount, '300.00');
+
+      const removed = await call(server, 'DELETE', url('review'), { body: { reason: 'Abusive language' }, ...as('services') });
+      assert.equal(removed.status, 200, JSON.stringify(removed.json));
+      assert.equal(removed.json.data.booking.review, null);
+      assert.deepEqual([currentDb.provider.averageRating, currentDb.provider.ratingCount], ['0.00', 0]);
+      const again = await call(server, 'DELETE', url('review'), { body: { reason: 'Abusive language' }, ...as('services') });
+      assert.deepEqual([again.status, again.json.code], [404, 'REVIEW_NOT_FOUND']);
+    });
+    assert.deepEqual(audits.map((a) => a.action), ['SERVICE_BOOKING_DISPUTE_RESOLVED', 'SERVICE_BOOKING_AMOUNT_CORRECTED', 'SERVICE_BOOKING_REVIEW_REMOVED']);
+  });
+
+  test('no admin route accepts, edits or deletes a booking', async () => {
     currentDb = makeDb();
     await withServer(async (server) => {
       for (const [method, path] of [
         ['POST', '/api/admin/service-bookings/1/accept'],
-        ['POST', '/api/admin/service-bookings/1/cancel'],
+        ['POST', '/api/admin/service-bookings/1/reject'],
         ['PATCH', '/api/admin/service-bookings/1'],
         ['PUT', '/api/admin/service-bookings/1'],
         ['DELETE', '/api/admin/service-bookings/1'],
