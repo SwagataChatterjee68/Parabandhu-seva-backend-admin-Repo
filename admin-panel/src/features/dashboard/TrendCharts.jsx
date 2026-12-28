@@ -201,6 +201,20 @@ export function TrendCharts({ query, days, onDaysChange, access }) {
       );
     }
 
+    if (s.serviceBookings) {
+      panels.push(
+        <ChartPanel
+          key="service-bookings"
+          title="Service bookings"
+          summary={`${formatCount(s.serviceBookings.total)} in the ${periodText}`}
+          empty={isEmptySeries(s.serviceBookings)}
+          emptyText={`No service was booked in the ${periodText}.`}
+        >
+          <CountAreaChart rows={toCountRows(s.serviceBookings)} dataKey="count" name="Bookings" color="var(--chart-2)" />
+        </ChartPanel>
+      );
+    }
+
     if (s.shoppingOrders || s.foodOrders) {
       const parts = [
         s.shoppingOrders && `${formatCount(s.shoppingOrders.total)} shopping`,

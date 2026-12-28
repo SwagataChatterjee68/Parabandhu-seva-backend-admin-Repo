@@ -19,8 +19,9 @@ const PROFILE_ROLE_KEYS = Object.keys(PROFILE_ROLES);
 const columnFields = (fields) => Object.entries(fields).filter(([, def]) => def.column);
 
 // One UNION query returning the approval status of every profile-based role for a user.
+// COLLATE: the profile tables do not all have the same collation in every database.
 const PROFILE_STATUS_SQL = PROFILE_ROLE_KEYS.map(
-  (key) => `SELECT '${key}' AS role_key, ${PROFILE_ROLES[key].statusColumn} AS status, created_at FROM ${PROFILE_ROLES[key].table} WHERE user_id = ?`
+  (key) => `SELECT '${key}' AS role_key, ${PROFILE_ROLES[key].statusColumn} COLLATE utf8mb4_unicode_ci AS status, created_at FROM ${PROFILE_ROLES[key].table} WHERE user_id = ?`
 ).join(' UNION ALL ');
 
 const listRoleCatalog = async () => {

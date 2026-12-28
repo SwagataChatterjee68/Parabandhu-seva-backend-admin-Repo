@@ -909,6 +909,7 @@ Both endpoints are read-only and write nothing to the audit log. Any active admi
 | `providers`, `riders` | `providers.manage` / `riders.manage`, `roles.review`, `reports.view` | Active role holders (a `user_roles` row and an `APPROVED` profile) and pending requests |
 | `roleRequests` | `roles.review` | Pending requests, total and per role (the same as `GET /role-requests`) |
 | `services`, `products`, `jobs`, `restaurants` | `services.approve` / `products.approve` / `jobs.manage` / `restaurants.manage`, `reports.view` | Totals, active/published and pending approval |
+| `serviceBookings` / `serviceBookings` | `services.approve`, `reports.view` | Local Service bookings by stage, open complaints, created today, scheduled today. Bookings created per day. |
 | `foodOrders` / `foodOrders` | `food_orders.view`, `reports.view` | Order counts by stage, orders per day |
 | `shoppingOrders` / `shoppingOrders` | `reports.view` | Order counts by stage, orders per day |
 | `payments` / `payments` | `payments.view` | Counts by status. Per currency: collected (`SUCCESS`, `PARTIALLY_REFUNDED`, `REFUNDED`), refunded (refunds with `SUCCESS`) and net. Captured payments per day by `paid_at`. |

@@ -15,6 +15,7 @@ export const SUMMARY_ACCESS = Object.freeze({
   riders: [P.RIDERS_MANAGE, P.ROLES_REVIEW, P.REPORTS_VIEW],
   roleRequests: [P.ROLES_REVIEW],
   services: [P.SERVICES_APPROVE, P.REPORTS_VIEW],
+  serviceBookings: [P.SERVICES_APPROVE, P.REPORTS_VIEW],
   products: [P.PRODUCTS_APPROVE, P.REPORTS_VIEW],
   jobs: [P.JOBS_MANAGE, P.REPORTS_VIEW],
   restaurants: [P.RESTAURANTS_MANAGE, P.REPORTS_VIEW],
@@ -36,6 +37,7 @@ export const PENDING_APPROVAL_ACCESS = Object.freeze({
 
 export const TREND_ACCESS = Object.freeze({
   registrations: [P.USERS_VIEW, P.REPORTS_VIEW],
+  serviceBookings: [P.SERVICES_APPROVE, P.REPORTS_VIEW],
   shoppingOrders: [P.REPORTS_VIEW],
   foodOrders: [P.FOOD_ORDERS_VIEW, P.REPORTS_VIEW],
   payments: [P.PAYMENTS_VIEW],

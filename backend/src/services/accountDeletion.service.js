@@ -23,6 +23,8 @@ const { PROFILE_ROLES } = require('../constants/rolePolicy');
 const { getProvider } = require('./auth/providers');
 const { revokeAllSessions, accountStatusError } = require('./auth/session.service');
 const { writeAuditLog } = require('./audit.service');
+const { getStorage } = require('../config/storage');
+const { removeFiles, ownAvatarKey } = require('./upload.service');
 
 const DELETED_NAME = 'Deleted user';
 const CLOSE_REASON = 'The account was deleted';
@@ -202,6 +204,7 @@ const eraseAccount = async (run, userId) => {
   await run(`DELETE FROM service_areas WHERE ${ownProvider}`, [userId]);
   await run(`DELETE FROM provider_documents WHERE ${ownProvider}`, [userId]);
   await run(`DELETE FROM provider_working_hours WHERE ${ownProvider}`, [userId]);
+  await run(`DELETE FROM service_booking_locations WHERE booking_id IN (SELECT b.id FROM service_bookings b WHERE b.${ownProvider})`, [userId]);
   for (const [roleKey, erase] of Object.entries(PROFILE_ERASE)) {
     const { table, statusColumn, suspendedValue } = PROFILE_ROLES[roleKey];
     await run(`UPDATE ${table} SET ${statusColumn} = ?, ${erase} WHERE user_id = ?`, [suspendedValue, userId]);
@@ -223,11 +226,23 @@ const eraseAccount = async (run, userId) => {
   };
 };
 
+// Uploaded photos of the account; deleted from storage once the account is gone.
+const storedFiles = async (run, userId, storage) => {
+  const [user] = await run('SELECT public_id, avatar_url FROM users WHERE id = ?', [userId]);
+  const documents = await run(
+    'SELECT d.document_url FROM provider_documents d JOIN provider_profiles p ON p.id = d.provider_id WHERE p.user_id = ?',
+    [userId]
+  );
+  return [ownAvatarKey(storage, { publicId: user.public_id, avatarUrl: user.avatar_url }), ...documents.map((d) => d.document_url)].filter(Boolean);
+};
+
 const deleteAccount = async ({ userId, confirmation, req }, deps = {}) => {
   const inTransaction = deps.withTransaction || withTransaction;
   const account = await loadAccount(deps.query || query, userId);
   const confirmedWith = await confirmIdentity(account, confirmation, deps); // slow step, outside the transaction
 
+  const storage = deps.storage || getStorage();
+  let files = [];
   await inTransaction(async (conn) => {
     const run = async (sql, params) => (await conn.execute(sql, params))[0];
     // The same row lock a new customer booking takes, so none can be added while this runs.
@@ -238,6 +253,7 @@ const deleteAccount = async ({ userId, confirmation, req }, deps = {}) => {
     if (blockers.length) {
       throw new ApiError(409, 'Your account cannot be deleted yet. Please finish the open items first.', blockers, 'ACCOUNT_DELETION_BLOCKED');
     }
+    files = await storedFiles(run, userId, storage);
     const closed = await eraseAccount(run, userId);
     const sessionsRevoked = await revokeAllSessions({ userId, reason: 'ACCOUNT_DELETED', executor: conn });
     // For the admin audit log: counts only, no personal data.
@@ -250,6 +266,7 @@ const deleteAccount = async ({ userId, confirmation, req }, deps = {}) => {
       metadata: { userPublicId: user.public_id, byUser: true, confirmedWith, sessionsRevoked, ...closed },
     });
   });
+  await removeFiles(files, { storage });
   return { deleted: true };
 };
 

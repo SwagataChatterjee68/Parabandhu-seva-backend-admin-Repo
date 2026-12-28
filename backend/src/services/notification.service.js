@@ -19,6 +19,7 @@ const NOTIFICATION_TYPES = {
   BOOKING_REQUESTED: 'BOOKING_REQUESTED', // to the provider
   BOOKING_ACCEPTED: 'BOOKING_ACCEPTED', // to the customer
   BOOKING_REJECTED: 'BOOKING_REJECTED', // to the customer
+  BOOKING_ON_THE_WAY: 'BOOKING_ON_THE_WAY', // to the customer
   BOOKING_STARTED: 'BOOKING_STARTED', // to the customer
   BOOKING_COMPLETED: 'BOOKING_COMPLETED', // to the customer
   BOOKING_CANCELLED_BY_PROVIDER: 'BOOKING_CANCELLED_BY_PROVIDER', // to the customer
@@ -34,6 +35,11 @@ const NOTIFICATION_TYPES = {
   BOOKING_REVIEWED: 'BOOKING_REVIEWED', // to the provider
   BOOKING_DISPUTED: 'BOOKING_DISPUTED', // to the provider
   BOOKING_DISPUTE_RESOLVED: 'BOOKING_DISPUTE_RESOLVED', // to both
+  BOOKING_UNANSWERED: 'BOOKING_UNANSWERED', // to both: closed, the provider did not answer
+  BOOKING_REMINDER: 'BOOKING_REMINDER', // to both, within the hour before the start
+  // Provider documents (upload.service.js)
+  PROVIDER_DOCUMENT_APPROVED: 'PROVIDER_DOCUMENT_APPROVED', // to the provider
+  PROVIDER_DOCUMENT_REJECTED: 'PROVIDER_DOCUMENT_REJECTED', // to the provider
 };
 
 const toRow = ({ userId, type, title, body, data }) => ({

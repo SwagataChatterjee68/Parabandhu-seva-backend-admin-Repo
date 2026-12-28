@@ -151,6 +151,11 @@ export function ServiceBookingDetailView({ bookingId }) {
                     {booking.payment.status === "PAID" ? `${money(booking.payment.amount, pricing.currency)} received ${formatDateTime(booking.payment.paidAt)}` : "Not confirmed by the provider yet"}
                   </Field>
                 )}
+                {booking.commission && (
+                  <Field label="Platform commission">
+                    {`${money(booking.commission.amount, pricing.currency)} (${Number(booking.commission.percent)}%), provider keeps ${money(booking.commission.netAmount, pricing.currency)}`}
+                  </Field>
+                )}
                 <Field label="Created">{formatDateTime(booking.createdAt)}</Field>
                 <Field label="Last updated">{formatDateTime(booking.updatedAt)}</Field>
                 {booking.respondedAt && <Field label="Provider responded">{formatDateTime(booking.respondedAt)}</Field>}

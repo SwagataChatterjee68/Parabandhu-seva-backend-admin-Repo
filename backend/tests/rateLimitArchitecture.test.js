@@ -23,6 +23,7 @@ for (const key of [
   'RATE_LIMIT_AVAILABILITY_READ_WINDOW_MS', 'RATE_LIMIT_AVAILABILITY_READ_MAX',
   'RATE_LIMIT_AVAILABILITY_WRITE_WINDOW_MS', 'RATE_LIMIT_AVAILABILITY_WRITE_MAX',
   'RATE_LIMIT_HEARTBEAT_WINDOW_MS', 'RATE_LIMIT_HEARTBEAT_MAX',
+  'RATE_LIMIT_LOCATION_WINDOW_MS', 'RATE_LIMIT_LOCATION_MAX',
   'RATE_LIMIT_CHAT_READ_WINDOW_MS', 'RATE_LIMIT_CHAT_READ_MAX',
   'RATE_LIMIT_CHAT_SEND_WINDOW_MS', 'RATE_LIMIT_CHAT_SEND_MAX',
   'REDIS_URL',
@@ -139,7 +140,7 @@ const DISCOVERY = `/api/services/${SVC}/providers`;
 // ---------- configuration ----------
 
 describe('Rate-limit configuration', () => {
-  test('defaults: general 100 / 15 min; discovery 60 / min; availability read 30, write 10, heartbeat 6, chat 60 / 20 per minute', () => {
+  test('defaults: general 100 / 15 min; discovery 60 / min; availability read 30, write 10, heartbeat 6, location 30, chat 60 / 20 per minute', () => {
     const rl = config.rateLimit;
     assert.equal(rl.globalMax, 100);
     assert.equal(rl.globalWindowMs, 15 * 60 * 1000);
@@ -151,6 +152,7 @@ describe('Rate-limit configuration', () => {
     assert.equal(rl.availabilityWriteWindowMs, 60 * 1000);
     assert.equal(rl.heartbeatMax, 6);
     assert.equal(rl.heartbeatWindowMs, 60 * 1000);
+    assert.deepEqual([rl.locationMax, rl.locationWindowMs], [30, 60000]);
     assert.deepEqual([rl.chatReadMax, rl.chatReadWindowMs, rl.chatSendMax, rl.chatSendWindowMs], [60, 60000, 20, 60000]);
     assert.deepEqual(config.rateLimitProblems(rl), []);
   });
@@ -207,8 +209,8 @@ describe('Dedicated routes: exact method + path only', () => {
   });
   const t = appToken('u-match');
 
-  test('only discovery, availability, heartbeat and booking chat are dedicated', () => {
-    assert.deepEqual(DEDICATED_ROUTES.map((r) => r.limiter), ['discovery', 'availabilityRead', 'availabilityWrite', 'heartbeat', 'chatRead', 'chatRead', 'chatSend']);
+  test('only discovery, availability, heartbeat, location and booking chat are dedicated', () => {
+    assert.deepEqual(DEDICATED_ROUTES.map((r) => r.limiter), ['discovery', 'availabilityRead', 'availabilityWrite', 'heartbeat', 'location', 'location', 'chatRead', 'chatRead', 'chatSend']);
   });
 
   test('matches the dedicated endpoints for a signed-in app user', () => {
@@ -218,6 +220,9 @@ describe('Dedicated routes: exact method + path only', () => {
       assert.equal(dedicatedLimiterFor(req('POST', `/${side}/bookings/12/messages`, t)), 'chatSend');
       assert.equal(dedicatedLimiterFor(req('GET', `/${side}/bookings/12`, t)), null);
     }
+    assert.equal(dedicatedLimiterFor(req('PUT', '/provider/bookings/12/location', t)), 'location');
+    assert.equal(dedicatedLimiterFor(req('GET', '/customer/bookings/12/provider-location', t)), 'location');
+    assert.equal(dedicatedLimiterFor(req('DELETE', '/provider/bookings/12/location', t)), null);
     assert.equal(dedicatedLimiterFor(req('POST', '/customer/bookings/12/messages')), null, 'not signed in');
     assert.equal(dedicatedLimiterFor(req('GET', `/services/${SVC}/providers`, t)), 'discovery');
     assert.equal(dedicatedLimiterFor(req('GET', '/provider/availability', t)), 'availabilityRead');

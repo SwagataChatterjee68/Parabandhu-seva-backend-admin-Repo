@@ -14,6 +14,7 @@ const ApiError = require('../utils/ApiError');
 const { getPrisma } = require('../config/prisma');
 const { getProviderProfile } = require('./providerListing.service');
 const { notifyBooking } = require('./bookingNotification.service');
+const { recordCommission } = require('./commission.service');
 const rules = require('./serviceBooking.rules');
 const { eventData, bookingNotFound, invalidTransition, statusChanged, customerDetail, providerDetail, lockBooking, lockProvider } = require('./serviceBooking.service');
 
@@ -35,7 +36,7 @@ const markCashReceived = async ({ userId, bookingId }, deps = {}) => {
     if (!rules.PAYABLE_STATUSES.includes(booking.status)) throw invalidTransition(booking.status, 'CASH_RECEIVED');
     if (await tx.payment.findFirst({ where: { ...CASH_PAYMENT, referenceId: booking.id } })) return { row: booking, alreadyReceived: true };
     if (!(Number(booking.finalAmount) > 0)) throw new ApiError(409, 'There is nothing to pay for this booking', undefined, 'NOTHING_TO_PAY');
-    await tx.payment.create({
+    const payment = await tx.payment.create({
       data: {
         ...CASH_PAYMENT,
         referenceId: booking.id,
@@ -48,6 +49,7 @@ const markCashReceived = async ({ userId, bookingId }, deps = {}) => {
         paidAt: now,
       },
     });
+    await recordCommission(tx, { payment, payeeUserId: BigInt(userId) });
     await tx.serviceBookingEvent.create({
       data: eventData({
         bookingId: booking.id,

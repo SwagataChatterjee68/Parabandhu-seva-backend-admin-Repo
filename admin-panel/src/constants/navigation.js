@@ -51,6 +51,8 @@ import {
   FileText,
 } from "lucide-react";
 import { PERMISSIONS as P } from "./permissions";
+import { PAGE_HREF as PROVIDERS_HREF, PAGE_TITLE as PROVIDERS_TITLE } from "@/features/service-providers/provider-list";
+import { PAGE_HREF as COMMISSION_HREF, PAGE_TITLE as COMMISSION_TITLE } from "@/features/commissions/page-text";
 import { PAGE_HREF as SEARCH_CONFIG_HREF, PAGE_TITLE as SEARCH_CONFIG_TITLE } from "@/features/discovery-settings/page-text";
 import { PAGE_HREF as BOOKINGS_HREF, PAGE_TITLE as BOOKINGS_TITLE } from "@/features/service-bookings/booking-format";
 import { PAGE_HREF as BOOKING_SETTINGS_HREF, PAGE_TITLE as BOOKING_SETTINGS_TITLE } from "@/features/service-booking-settings/page-text";
@@ -115,8 +117,8 @@ export const NAV_GROUPS = [
       { key: "service-bookings", label: BOOKINGS_TITLE, href: BOOKINGS_HREF, icon: CalendarCheck, permissions: [P.SERVICES_APPROVE], available: true },
       { key: "service-booking-settings", label: BOOKING_SETTINGS_TITLE, href: BOOKING_SETTINGS_HREF, icon: CalendarClock, permissions: [P.SERVICES_APPROVE], available: true },
       { key: "provider-coverage-settings", label: COVERAGE_SETTINGS_TITLE, href: COVERAGE_SETTINGS_HREF, icon: MapPinned, permissions: [P.SERVICES_APPROVE], available: true },
-      { key: "providers", label: "Service Providers", href: "/dashboard/providers", icon: Wrench, permissions: [P.PROVIDERS_MANAGE, P.ROLES_REVIEW], available: false },
-      { key: "provider-approvals", label: "Provider Approvals", href: "/dashboard/providers?status=PENDING", icon: ListChecks, permissions: [P.PROVIDERS_MANAGE, P.ROLES_REVIEW], available: false },
+      { key: "providers", label: PROVIDERS_TITLE, href: PROVIDERS_HREF, icon: Wrench, permissions: [P.PROVIDERS_MANAGE, P.ROLES_REVIEW], available: true },
+      { key: "provider-approvals", label: "Provider Approvals", href: `${PROVIDERS_HREF}?status=PENDING`, icon: ListChecks, permissions: [P.PROVIDERS_MANAGE, P.ROLES_REVIEW], available: true },
       { key: "service-listings", label: "Service Listings", href: "/dashboard/service-listings", icon: FileCheck2, permissions: [P.SERVICES_APPROVE], available: true },
       { key: "service-listing-pending-approvals", label: "Pending Approvals", href: "/dashboard/service-listings/pending-approvals", icon: Clock3, permissions: [P.SERVICES_APPROVE], available: true },
       { key: "doctors", label: "Doctors", href: "/dashboard/doctors", icon: Stethoscope, permissions: [P.DOCTORS_MANAGE, P.ROLES_REVIEW], available: false },
@@ -147,7 +149,7 @@ export const NAV_GROUPS = [
     items: [
       { key: "payments", label: "Payments", href: "/dashboard/payments", icon: CreditCard, permissions: [P.PAYMENTS_VIEW], available: false },
       { key: "wallets", label: "Wallets", href: "/dashboard/wallets", icon: Wallet, permissions: [P.WALLETS_VIEW], available: false },
-      { key: "commissions", label: "Commissions", href: "/dashboard/commissions", icon: Percent, permissions: [P.COMMISSIONS_MANAGE], available: false },
+      { key: "commissions", label: COMMISSION_TITLE, href: COMMISSION_HREF, icon: Percent, permissions: [P.COMMISSIONS_MANAGE], available: true },
       { key: "refunds", label: "Refunds", href: "/dashboard/refunds", icon: RotateCcw, permissions: [P.PAYMENTS_VIEW], available: false },
     ],
   },

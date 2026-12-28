@@ -121,6 +121,9 @@ const config = {
     // one every 30-120 s (at most 2 / minute), so 6 / minute leaves room for retries.
     heartbeatWindowMs: toStrictInt(process.env.RATE_LIMIT_HEARTBEAT_WINDOW_MS, 60 * 1000),
     heartbeatMax: toStrictInt(process.env.RATE_LIMIT_HEARTBEAT_MAX, 6),
+    // Live location of a provider on the way (sending and reading).
+    locationWindowMs: toStrictInt(process.env.RATE_LIMIT_LOCATION_WINDOW_MS, 60 * 1000),
+    locationMax: toStrictInt(process.env.RATE_LIMIT_LOCATION_MAX, 30),
     // Booking chat: reading (polling, mark as read) and sending.
     chatReadWindowMs: toStrictInt(process.env.RATE_LIMIT_CHAT_READ_WINDOW_MS, 60 * 1000),
     chatReadMax: toStrictInt(process.env.RATE_LIMIT_CHAT_READ_MAX, 60),
@@ -131,6 +134,15 @@ const config = {
     otpMax: toInt(process.env.RATE_LIMIT_OTP_MAX, 3),
     passwordResetWindowMs: toInt(process.env.RATE_LIMIT_PASSWORD_RESET_WINDOW_MS, 15 * 60 * 1000),
     passwordResetMax: toInt(process.env.RATE_LIMIT_PASSWORD_RESET_MAX, 3),
+  },
+
+  // DigitalOcean Spaces for uploaded photos (src/config/storage.js). Empty: uploads answer 503.
+  storage: {
+    endpoint: (process.env.SPACES_ENDPOINT || '').trim().replace(/\/+$/, ''),
+    bucket: (process.env.SPACES_BUCKET || '').trim(),
+    key: (process.env.SPACES_KEY || '').trim(),
+    secret: (process.env.SPACES_SECRET || '').trim(),
+    publicUrl: (process.env.SPACES_PUBLIC_URL || '').trim(),
   },
 
   // Firebase Admin SDK, used only to verify Firebase ID tokens for Google Login.
@@ -176,6 +188,8 @@ const BOUNDED_RATE_LIMITS = [
   ['availabilityWriteWindowMs', 'RATE_LIMIT_AVAILABILITY_WRITE_WINDOW_MS', 'windowMs'],
   ['heartbeatMax', 'RATE_LIMIT_HEARTBEAT_MAX', 'count'],
   ['heartbeatWindowMs', 'RATE_LIMIT_HEARTBEAT_WINDOW_MS', 'windowMs'],
+  ['locationMax', 'RATE_LIMIT_LOCATION_MAX', 'count'],
+  ['locationWindowMs', 'RATE_LIMIT_LOCATION_WINDOW_MS', 'windowMs'],
   ['chatReadMax', 'RATE_LIMIT_CHAT_READ_MAX', 'count'],
   ['chatReadWindowMs', 'RATE_LIMIT_CHAT_READ_WINDOW_MS', 'windowMs'],
   ['chatSendMax', 'RATE_LIMIT_CHAT_SEND_MAX', 'count'],

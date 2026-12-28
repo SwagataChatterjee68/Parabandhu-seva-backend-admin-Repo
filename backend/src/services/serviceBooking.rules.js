@@ -93,6 +93,8 @@ const EVENT_TYPES = Object.freeze({
   REVIEW_REMOVED: 'BOOKING_REVIEW_REMOVED',
   DISPUTED: 'BOOKING_DISPUTED',
   DISPUTE_RESOLVED: 'BOOKING_DISPUTE_RESOLVED',
+  ON_THE_WAY: 'BOOKING_ON_THE_WAY',
+  REMINDED: 'BOOKING_REMINDED', // bookingJobs.service.js; not shown in the app
   CHAT_STARTED: 'BOOKING_CHAT_STARTED', // links the chat (bookingChat.service.js); not shown in the app
 });
 const TRANSITIONS = Object.freeze({
@@ -103,6 +105,7 @@ const TRANSITIONS = Object.freeze({
   PROVIDER_CANCEL: { from: ['ACCEPTED'], to: 'CANCELLED', actorRole: 'SERVICE_PROVIDER', eventType: EVENT_TYPES.CANCELLED },
   CANCEL: { from: ['REQUESTED', 'ACCEPTED'], to: 'CANCELLED', actorRole: 'CUSTOMER', eventType: EVENT_TYPES.CANCELLED },
   ADMIN_CANCEL: { from: ['REQUESTED', 'ACCEPTED', 'IN_PROGRESS'], to: 'CANCELLED', actorRole: 'ADMIN', eventType: EVENT_TYPES.CANCELLED },
+  SYSTEM_CANCEL: { from: ['REQUESTED'], to: 'CANCELLED', actorRole: 'SYSTEM', eventType: EVENT_TYPES.CANCELLED },
   ADMIN_COMPLETE: { from: ['ACCEPTED', 'IN_PROGRESS'], to: 'COMPLETED', actorRole: 'ADMIN', eventType: EVENT_TYPES.COMPLETED },
 });
 
@@ -146,6 +149,14 @@ const conversationIdOf = (events) => {
   const event = events.find((e) => e.eventType === EVENT_TYPES.CHAT_STARTED);
   const id = event && parseJson(event.metadata)?.conversationId;
   return id ? BigInt(id) : null;
+};
+
+// ---- Live location (bookingLocation.service.js) ----------------------------------------
+const LOCATION_WINDOW_HOURS = Object.freeze({ before: 2, after: 4 }); // around scheduledAt
+
+const canShareLocation = (booking, now) => {
+  const hours = (now.getTime() - new Date(booking.scheduledAt).getTime()) / (60 * 60 * 1000);
+  return booking.status === 'ACCEPTED' && hours >= -LOCATION_WINDOW_HOURS.before && hours <= LOCATION_WINDOW_HOURS.after;
 };
 
 // ---- Money / numbers --------------------------------------------------------------
@@ -242,6 +253,16 @@ const paymentView = (row, payment) => {
   return { method: 'CASH', status: 'PENDING', amount: money(row.finalAmount), paidAt: null };
 };
 
+// The platform's share of a recorded payment: for the provider and admins, never the customer.
+const commissionView = (payment) =>
+  payment?.commission
+    ? {
+        percent: money(payment.commission.commissionPercentSnapshot),
+        amount: money(payment.commission.commissionAmount),
+        netAmount: money(payment.commission.netAmount),
+      }
+    : null;
+
 const reviewView = (r) => (r ? { rating: r.rating, comment: r.comment ?? null, createdAt: iso(r.createdAt) } : null);
 
 // The latest quote of a QUOTE booking (null before the first one).
@@ -307,7 +328,8 @@ const eventView = (e) => ({
   reason: e.reason ?? null,
   createdAt: iso(e.createdAt),
 });
-const historyView = (events) => events.filter((e) => e.eventType !== EVENT_TYPES.CHAT_STARTED).map(eventView);
+const HIDDEN_EVENTS = new Set([EVENT_TYPES.CHAT_STARTED, EVENT_TYPES.REMINDED]);
+const historyView = (events) => events.filter((e) => !HIDDEN_EVENTS.has(e.eventType)).map(eventView);
 
 // providerPhone: the provider's CURRENT number (not a snapshot), shown only once accepted.
 const toCustomerBookingDto = (row, { now, settings, events, providerPhone = null, payment, review, quote, unreadMessages = 0 } = {}) => {
@@ -331,6 +353,7 @@ const toCustomerBookingDto = (row, { now, settings, events, providerPhone = null
     pricing: pricingView(row),
     customerNote: row.customerNote ?? null,
     payment: paymentView(row, payment),
+    canTrackProvider: canShareLocation(row, now),
     canCancel: cancel.allowed,
     canReschedule: cancel.allowed, // same time limit
     cancelDeadline: row.status === 'ACCEPTED' && cancel.deadline ? iso(cancel.deadline) : null,
@@ -374,8 +397,10 @@ const toProviderBookingDto = (row, { now, events, payment, review, quote, unread
     pricing: pricingView(row),
     customerNote: row.customerNote ?? null,
     payment: paymentView(row, payment),
+    commission: commissionView(payment),
     canAccept: open,
     canReject: row.status === 'REQUESTED',
+    canShareLocation: canShareLocation(row, now),
     canStart: row.status === 'ACCEPTED',
     canUpdateProgress: row.status === 'IN_PROGRESS',
     canSendQuote: row.pricingModel === 'QUOTE' && QUOTABLE_STATUSES.includes(row.status),
@@ -405,8 +430,10 @@ module.exports = {
   canReview,
   canDispute,
   canChat,
+  canShareLocation,
   conversationIdOf,
   paymentView,
+  commissionView,
   reviewView,
   resolveBookingSettings,
   loadBookingSettings,

@@ -40,6 +40,8 @@ router.post('/bookings/:bookingId/reschedule', validate({ ...bookingId, body: bo
 router.post('/bookings/:bookingId/quote-decision', validate({ ...bookingId, body: bookingValidators.quoteDecisionBody }), bookingController.decideQuote);
 router.post('/bookings/:bookingId/review', validate({ ...bookingId, body: bookingValidators.reviewBookingBody }), bookingController.reviewBooking);
 router.post('/bookings/:bookingId/dispute', validate({ ...bookingId, body: bookingValidators.disputeBookingBody }), bookingController.disputeBooking);
+// Provider on the way. Own per-user limit (30/min; rateLimiters.js).
+router.get('/bookings/:bookingId/provider-location', validate({ ...bookingId, query: bookingValidators.emptyQuery }), bookingController.getProviderLocation);
 // Chat of a booking. Own per-user limits (read 60/min, send 20/min; rateLimiters.js).
 router.get('/bookings/:bookingId/messages', validate({ ...bookingId, query: bookingValidators.messageListQuery }), bookingController.customerChat.list);
 router.post('/bookings/:bookingId/messages', validate({ ...bookingId, body: bookingValidators.sendMessageBody }), bookingController.customerChat.send);

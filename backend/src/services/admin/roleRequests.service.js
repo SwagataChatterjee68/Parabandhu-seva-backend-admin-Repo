@@ -39,10 +39,11 @@ const list = async ({ status, roleKey, q, page, pageSize }) => {
     branchParams.push(like, like, like, ...(isUuid ? [q.toLowerCase()] : []));
   }
 
+  // COLLATE: the profile tables do not all have the same collation in every database.
   const union = keys
     .map((key) => {
       const where = conditions.length ? `WHERE ${conditions.map((c) => c(key)).join(' AND ')}` : '';
-      return `SELECT '${key}' AS role_key, p.${PROFILE_ROLES[key].statusColumn} AS status, p.created_at AS requested_at,
+      return `SELECT '${key}' AS role_key, p.${PROFILE_ROLES[key].statusColumn} COLLATE utf8mb4_unicode_ci AS status, p.created_at AS requested_at,
                      u.public_id AS user_public_id, u.full_name, u.email, u.phone, u.status AS account_status
                 FROM ${PROFILE_ROLES[key].table} p JOIN users u ON u.id = p.user_id
                ${where}`;

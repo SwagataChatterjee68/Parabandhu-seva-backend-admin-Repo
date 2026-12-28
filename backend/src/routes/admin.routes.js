@@ -17,6 +17,10 @@ const {
   adminBookingAmountBody,
   bookingSettingsBody,
 } = require('../validators/adminServiceBooking.validators');
+const providerController = require('../controllers/adminServiceProvider.controller');
+const { providerListQuery } = require('../validators/adminServiceProvider.validators');
+const commissionController = require('../controllers/adminCommission.controller');
+const { commissionBody } = require('../validators/commission.validators');
 const coverageController = require('../controllers/adminProviderCoverage.controller');
 const {
   coverageSettingsBody,
@@ -26,7 +30,7 @@ const {
   adminProviderCoverageQuery,
 } = require('../validators/providerCoverage.validators');
 const { validate } = require('../middleware/validate');
-const { authenticateAdmin, requirePermission, requireSuperAdmin } = require('../middleware/auth');
+const { authenticateAdmin, requirePermission, requireAnyPermission, requireSuperAdmin } = require('../middleware/auth');
 const { adminLoginLimiters, refreshLimiter, adminApiLimiter } = require('../middleware/rateLimiters');
 const { requireTrustedOrigin } = require('../middleware/csrf');
 const {
@@ -74,6 +78,9 @@ const {
 const govtNoticeValidators = require('../validators/govtNotice.validators');
 const { postedApplicationsQuery } = require('../validators/jobs.validators');
 
+const uploads = require('../controllers/upload.controller');
+const uploadValidators = require('../validators/upload.validators');
+
 const router = express.Router();
 
 // Verified admin-panel traffic is rate limited per admin (decision P2).
@@ -119,6 +126,16 @@ router.post(
   requirePermission('roles.review'),
   validate({ params: roleRequestParams, body: roleDecisionBody }),
   controller.decideRoleRequest
+);
+
+// Photos of ID and certificates sent by service providers (private files).
+router.get('/users/:userPublicId/provider-documents', requirePermission('roles.review'), validate({ params: uploadValidators.providerParams }), uploads.listForAdmin);
+router.post('/provider-documents/:documentId/link', requirePermission('roles.review'), validate({ params: uploadValidators.documentParams }), uploads.linkForAdmin);
+router.post(
+  '/provider-documents/:documentId/decision',
+  requirePermission('roles.review'),
+  validate({ params: uploadValidators.documentParams, body: uploadValidators.documentDecisionBody }),
+  uploads.decide
 );
 
 router.get('/audit-logs', requirePermission('audit_logs.view'), validate({ query: auditLogQuery }), controller.listAuditLogs);
@@ -262,6 +279,16 @@ router.get(
   bookingController.getBookingSettings
 );
 router.put('/settings/service-booking', requireSuperAdmin, validate({ body: bookingSettingsBody }), bookingController.updateBookingSettings);
+// Service providers with their booking record (same access as the dashboard's provider count).
+router.get(
+  '/service-providers',
+  requireAnyPermission('providers.manage', 'roles.review'),
+  validate({ query: providerListQuery }),
+  providerController.listProviders
+);
+// Platform commission on Local Service bookings (percentage of the cash received).
+router.get('/settings/commission', requirePermission('commissions.manage'), validate({ query: emptyQuery }), commissionController.getCommission);
+router.put('/settings/commission', requirePermission('commissions.manage'), validate({ body: commissionBody }), commissionController.updateCommission);
 
 // Provider coverage settings (Phase 6.9), part of the Service Provider Search
 // Configuration but a separate settings row from customer discovery:

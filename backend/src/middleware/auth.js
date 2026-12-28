@@ -95,6 +95,15 @@ const requirePermission = (...permissions) => (req, res, next) => {
   next();
 };
 
+// The admin must hold at least ONE of these permissions.
+const requireAnyPermission = (...permissions) => (req, res, next) => {
+  if (!req.admin) throw new ApiError(403, 'Admin access denied', undefined, 'ADMIN_ACCESS_DENIED');
+  if (!permissions.some((p) => hasPermissions(req.admin, [p]))) {
+    throw new ApiError(403, 'You do not have permission to perform this action', { requiredAnyOf: permissions }, 'PERMISSION_DENIED');
+  }
+  next();
+};
+
 const requireSuperAdmin = (req, res, next) => {
   if (!req.admin || !req.admin.isSuperAdmin) {
     throw new ApiError(403, 'Super Admin access required', undefined, 'SUPER_ADMIN_REQUIRED');
@@ -102,4 +111,4 @@ const requireSuperAdmin = (req, res, next) => {
   next();
 };
 
-module.exports = { authenticateUser, authenticateAdmin, requireRole, requirePermission, requireSuperAdmin };
+module.exports = { authenticateUser, authenticateAdmin, requireRole, requirePermission, requireAnyPermission, requireSuperAdmin };

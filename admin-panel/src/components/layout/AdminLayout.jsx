@@ -8,6 +8,7 @@ import { NAV_GROUPS } from "@/constants/navigation";
 import { listAllServiceListings, serviceListingKeys } from "@/lib/api/services";
 import { AdminSidebar, MobileSidebarContent } from "./AdminSidebar";
 import { AdminHeader } from "./AdminHeader";
+import { useOpenComplaints } from "./use-open-complaints";
 
 /** localStorage key for the (non-sensitive) sidebar collapse preference. */
 export const SIDEBAR_COLLAPSED_KEY = "pbs.admin.sidebarCollapsed";
@@ -70,14 +71,16 @@ export function AdminLayout({ children, navGroups = NAV_GROUPS, admin = null, on
     retry: false,
   });
 
+  const canSeeBookings = useMemo(() => navGroups.some((g) => g.items.some((i) => i.available && i.key === "service-bookings")), [navGroups]);
+  const openComplaints = useOpenComplaints(Boolean(admin) && canSeeBookings);
+
   const badges = useMemo(() => {
     const counts = listingCountsQuery.data?.counts;
-    if (!counts) return undefined;
     return {
-      "service-listings": counts.total,
-      "service-listing-pending-approvals": counts.pendingApproval,
+      ...(counts ? { "service-listings": counts.total, "service-listing-pending-approvals": counts.pendingApproval } : {}),
+      ...(openComplaints ? { "service-bookings": openComplaints } : {}), // shown only while there is a complaint
     };
-  }, [listingCountsQuery.data]);
+  }, [listingCountsQuery.data, openComplaints]);
 
   return (
     <div className="flex min-h-dvh w-full bg-background">
@@ -106,6 +109,7 @@ export function AdminLayout({ children, navGroups = NAV_GROUPS, admin = null, on
           onOpenMobileNav={() => setMobileOpen(true)}
           admin={admin}
           onSignOut={onSignOut}
+          openComplaints={openComplaints}
         />
         <main id="main-content" className="mx-auto w-full max-w-[1600px] flex-1 px-4 py-6 sm:px-6 lg:px-8">
           {children}

@@ -5,6 +5,7 @@ const json = (example) => ({ 'application/json': { example } });
 const buildAccountDocs = ({ errorRef, commonAuthErrors }) => {
   const appAuth = [{ AppBearerAuth: [] }];
   const adminAuth = [{ AdminBearerAuth: [] }];
+  const photo = { type: 'string', format: 'binary', description: 'The image file itself, at most 5 MB' };
   const blocker = { code: 'ACTIVE_BOOKINGS', message: 'You have a confirmed service booking. Cancel it or wait until it is over.', count: 1 };
   const adminAccount = errorRef('The account has admin access', {
     success: false,
@@ -21,6 +22,114 @@ const buildAccountDocs = ({ errorRef, commonAuthErrors }) => {
   return {
     tags: [{ name: 'Privacy Policy', description: 'Public privacy policy, maintained in the Admin panel' }],
     paths: {
+      '/api/users/me/avatar': {
+        put: {
+          tags: ['Users & Marketplace Roles'],
+          summary: 'Upload the profile photo',
+          description: 'The request body is the image (JPEG, PNG or WebP). Saved as a 512 x 512 JPEG without location data; replaces the old photo.',
+          security: appAuth,
+          requestBody: { required: true, content: { 'image/jpeg': { schema: photo }, 'image/png': { schema: photo }, 'image/webp': { schema: photo } } },
+          responses: {
+            200: { description: '`{ avatarUrl }`' },
+            400: errorRef('IMAGE_REQUIRED or INVALID_IMAGE'),
+            ...commonAuthErrors,
+            413: errorRef('PAYLOAD_TOO_LARGE'),
+            502: errorRef('STORAGE_FAILED'),
+            503: errorRef('UPLOADS_NOT_CONFIGURED'),
+          },
+        },
+        delete: {
+          tags: ['Users & Marketplace Roles'],
+          summary: 'Remove the profile photo',
+          security: appAuth,
+          responses: { 200: { description: '`{ avatarUrl: null }`' }, ...commonAuthErrors },
+        },
+      },
+      '/api/users/me/provider-documents': {
+        get: {
+          tags: ['Users & Marketplace Roles'],
+          summary: 'Own provider documents and their review status',
+          description: 'Available from the provider application on, before approval.',
+          security: appAuth,
+          responses: {
+            200: { description: '`{ documentTypes, items: [{ id, documentType, status, uploadedAt, reviewedAt }] }`' },
+            ...commonAuthErrors,
+            403: errorRef('PROVIDER_PROFILE_REQUIRED'),
+          },
+        },
+      },
+      '/api/users/me/provider-documents/{documentType}': {
+        put: {
+          tags: ['Users & Marketplace Roles'],
+          summary: 'Upload or replace one provider document',
+          description: 'The request body is the image. Private: only admins can open it. Replacing a document starts a new review (PENDING).',
+          security: appAuth,
+          parameters: [{ name: 'documentType', in: 'path', required: true, schema: { type: 'string', enum: ['ID_FRONT', 'ID_BACK', 'SELFIE', 'CERTIFICATE'] } }],
+          requestBody: { required: true, content: { 'image/jpeg': { schema: photo }, 'image/png': { schema: photo }, 'image/webp': { schema: photo } } },
+          responses: {
+            200: { description: '`{ document }`' },
+            400: errorRef('IMAGE_REQUIRED or INVALID_IMAGE'),
+            ...commonAuthErrors,
+            413: errorRef('PAYLOAD_TOO_LARGE'),
+            502: errorRef('STORAGE_FAILED'),
+            503: errorRef('UPLOADS_NOT_CONFIGURED'),
+            403: errorRef('PROVIDER_PROFILE_REQUIRED'),
+          },
+        },
+      },
+      '/api/admin/users/{userPublicId}/provider-documents': {
+        get: {
+          tags: ['Admin Role Requests'],
+          summary: 'Documents of a service provider (requires roles.review)',
+          description: 'Status only; open a file with /link.',
+          security: adminAuth,
+          parameters: [{ name: 'userPublicId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+          responses: {
+            200: { description: '`{ items: [{ id, documentType, status, uploadedAt, reviewedAt }] }`' },
+            400: errorRef('Invalid parameters'),
+            ...commonAuthErrors,
+            403: errorRef('Missing roles.review permission'),
+            404: errorRef('PROVIDER_NOT_FOUND'),
+          },
+        },
+      },
+      '/api/admin/provider-documents/{documentId}/link': {
+        post: {
+          tags: ['Admin Role Requests'],
+          summary: 'One-minute link to a document (requires roles.review)',
+          description: 'Every call is written to the audit log.',
+          security: adminAuth,
+          parameters: [{ name: 'documentId', in: 'path', required: true, schema: { type: 'integer', minimum: 1 } }],
+          responses: {
+            200: { description: '`{ url, expiresInSeconds }`' },
+            400: errorRef('Invalid parameters'),
+            ...commonAuthErrors,
+            403: errorRef('Missing roles.review permission'),
+            404: errorRef('DOCUMENT_NOT_FOUND'),
+            503: errorRef('UPLOADS_NOT_CONFIGURED'),
+          },
+        },
+      },
+      '/api/admin/provider-documents/{documentId}/decision': {
+        post: {
+          tags: ['Admin Role Requests'],
+          summary: 'Approve or reject a document (requires roles.review)',
+          description: 'The provider is notified. Does not change the approval of the provider.',
+          security: adminAuth,
+          parameters: [{ name: 'documentId', in: 'path', required: true, schema: { type: 'integer', minimum: 1 } }],
+          requestBody: {
+            required: true,
+            content: { 'application/json': { schema: { type: 'object', required: ['decision'], additionalProperties: false, properties: { decision: { type: 'string', enum: ['APPROVE', 'REJECT'] }, note: { type: 'string', maxLength: 300 } } } } },
+          },
+          responses: {
+            200: { description: '`{ document }`' },
+            400: errorRef('Invalid parameters'),
+            ...commonAuthErrors,
+            403: errorRef('Missing roles.review permission'),
+            404: errorRef('DOCUMENT_NOT_FOUND'),
+          },
+        },
+      },
       '/api/users/me/devices': {
         post: {
           tags: ['Users & Marketplace Roles'],

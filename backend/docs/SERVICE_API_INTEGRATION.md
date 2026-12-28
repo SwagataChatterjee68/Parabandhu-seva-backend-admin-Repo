@@ -260,10 +260,25 @@ All `/api/provider/*` endpoints require `Authorization: Bearer <appAccessToken>`
 - `POST /api/provider/bookings/:bookingId/complete` (`{ "finalAmount": number, "note"?: string (max 500) }`) → `200 { booking }` (`IN_PROGRESS` → `COMPLETED`; `finalAmount` > 0, or 0 / left out for `FREE`; else `400 INVALID_FINAL_AMOUNT`; only an admin can correct it later; paid in cash)
 - `POST /api/provider/bookings/:bookingId/cancel` (`{ "reason": string (1..500) }`) → `200 { booking }` (`ACCEPTED` → `CANCELLED`)
 - `POST /api/provider/bookings/:bookingId/cash-received` (empty body `{}`) → `200 { booking, alreadyReceived }`. Show "Cash received" when `canMarkCashReceived`.
+- Provider bookings also have `commission`: `null`, or `{ percent, amount, netAmount }` once the cash is confirmed (the platform's share of the payment). Customers never see it.
 - `POST /api/provider/bookings/:bookingId/quote` (`{ "amount": number, "details"?: string (max 500) }`) → `201 { booking }`. Show when `canSendQuote`. A `QUOTE` booking can be completed only after the customer accepted; a higher price needs a new quote.
 - `GET /api/provider/working-hours`, `PUT /api/provider/working-hours` (`{ "days": [{ "weekday": 0..6 (0 = Sunday), "start": "09:00", "end": "18:00" }] }`, India time, replaces the whole week; `[]` = any time)
 - `GET /api/provider/cash-summary` (`scheduledFrom?`, `scheduledTo?`) → `200 { currency, received: { bookings, amount }, pending: { bookings, amount } }`
 - Show buttons from `canAccept`, `canReject`, `canStart`, `canUpdateProgress`, `canComplete`, `canCancel`.
+
+### Photos (profile photo and provider ID)
+The request body is the image file itself, not multipart and not JSON: `http.put(uri, headers: { 'Authorization': ..., 'Content-Type': 'image/jpeg' }, body: await file.readAsBytes())`. JPEG, PNG or WebP, at most 5 MB; make it smaller first (for example `image_picker` with `maxWidth: 2000, imageQuality: 85`). HEIC is refused.
+- `PUT /api/users/me/avatar` → `200 { avatarUrl }`; `DELETE` removes it.
+- `GET /api/users/me/provider-documents` → `200 { documentTypes, items: [{ id, documentType, status: "PENDING" | "APPROVED" | "REJECTED", uploadedAt, reviewedAt }] }`. Works after the provider application, before approval (`403 PROVIDER_PROFILE_REQUIRED` without one).
+- `PUT /api/users/me/provider-documents/:documentType` (`ID_FRONT`, `ID_BACK`, `SELFIE`, `CERTIFICATE`) → `200 { document }`. Uploading a type again replaces it and starts a new review. The app cannot open an uploaded document again; show its status.
+- For Aadhaar, ask for a masked copy (only the last 4 digits visible).
+- Errors: `400 INVALID_IMAGE`, `413 PAYLOAD_TOO_LARGE`, `502 STORAGE_FAILED` (try again), `503 UPLOADS_NOT_CONFIGURED`.
+- Pushes: `PROVIDER_DOCUMENT_APPROVED`, `PROVIDER_DOCUMENT_REJECTED` (also in `GET /api/notifications`); `data.documentType`.
+
+### Live Location (provider on the way)
+- Provider: show "On my way" when `canShareLocation`. After the tap (and the phone's location permission) send `PUT /api/provider/bookings/:bookingId/location` (`{ "latitude": number, "longitude": number }`, at most 7 decimals) every `updateEverySeconds` (15). Stop on `409 LOCATION_NOT_ALLOWED`, after "Start work", or with `DELETE` on the same address when the provider switches sharing off. Show the provider clearly that sharing is on.
+- Customer: when `canTrackProvider`, call `GET /api/customer/bookings/:bookingId/provider-location` every `refreshAfterSeconds` while the map is visible. `location: null`: not sharing. `isLive: false`: show "last seen" with `updatedAt`. `distanceKm` is a straight line, not the road distance.
+- Push `BOOKING_ON_THE_WAY` to the customer when the provider starts sharing.
 
 ### Booking Chat (customers and providers)
 The same three calls exist under `/api/customer/bookings/:bookingId` and `/api/provider/bookings/:bookingId`. Show the chat button when `canChat` or when messages exist; the badge is `unreadMessages` (both in the booking detail).
@@ -280,6 +295,8 @@ The same three calls exist under `/api/customer/bookings/:bookingId` and `/api/p
 - `DELETE /api/users/me/devices/:deviceId` → `200 { id, deleted: true }`. Call **before** logout.
 - Create the Android notification channel **`bookings`** (high importance).
 - On tap, open the booking from `data.bookingId` (a string): `data.recipient == 'PROVIDER'` → provider booking, `CUSTOMER` → customer booking. Types and texts are also in `GET /api/notifications`; see Notifications under Service Bookings in `API_DOCUMENTATION.md`.
+- `BOOKING_REMINDER` (both sides): once, within the hour before an accepted booking starts.
+- `BOOKING_UNANSWERED` (both sides): the provider did not answer before the booked time. The booking is then `CANCELLED` with `cancelledBy: "SYSTEM"`; offer the customer to book again. The server checks every 5 minutes.
 
 ---
 

@@ -78,7 +78,7 @@ function ItemContent({ item, collapsed, nested, badgeCount }) {
           data-testid={`sidebar-badge-${item.key}`}
           className={cn(
             "ml-auto rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums",
-            item.key === "service-listing-pending-approvals" && badgeCount > 0
+            ["service-listing-pending-approvals", "service-bookings"].includes(item.key) && badgeCount > 0
               ? "bg-amber-400/20 text-amber-200 ring-1 ring-amber-300/30"
               : "bg-white/15 text-sidebar-foreground"
           )}

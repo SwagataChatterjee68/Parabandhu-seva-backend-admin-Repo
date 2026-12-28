@@ -13,6 +13,7 @@
 // service ids, price, amount, currency, status, commission - all of these come from the server.
 const { z } = require('./common');
 const { numericId, optionalPrice } = require('./adminService.validators');
+const { latitude, longitude, isNullIsland } = require('./geo');
 
 const BOOKING_STATUSES = ['REQUESTED', 'ACCEPTED', 'REJECTED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED', 'DISPUTED'];
 const MAX_PAGE_SIZE = 50;
@@ -119,6 +120,9 @@ const messageListQuery = z
 const sendMessageBody = z.strictObject({
   body: z.string({ error: 'body is required' }).trim().min(1, 'Write a message').max(1000, 'The message is too long (max 1000 characters)'),
 });
+const locationBody = z
+  .strictObject({ latitude: latitude(), longitude: longitude() })
+  .refine((b) => !isNullIsland(b.latitude, b.longitude), { path: ['latitude'], message: 'No valid GPS position' });
 const readMessagesBody = z.strictObject({ messageId: numericId });
 const clockTime = z
   .string({ error: 'time must be HH:MM' })
@@ -170,6 +174,7 @@ module.exports = {
   messageListQuery,
   sendMessageBody,
   readMessagesBody,
+  locationBody,
   workingHoursBody,
   availableTimesQuery,
   cashSummaryQuery,

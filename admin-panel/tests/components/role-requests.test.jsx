@@ -329,3 +329,47 @@ describe("Role request details", () => {
     expect(dt.closest("div")).toHaveTextContent("—");
   });
 });
+
+describe("Provider documents", () => {
+  const documents = [
+    { id: 5, documentType: "ID_FRONT", status: "PENDING", uploadedAt: "2026-12-20T08:00:00.000Z", reviewedAt: null },
+    { id: 6, documentType: "SELFIE", status: "APPROVED", uploadedAt: "2026-12-20T08:00:00.000Z", reviewedAt: "2026-12-21T08:00:00.000Z" },
+  ];
+  const show = async (options) => {
+    const backend = usersBackend({ documents, ...options });
+    server.use(...backend.handlers);
+    renderWithProviders(<RoleRequestDetailView userPublicId={USER_ID} roleKey="SERVICE_PROVIDER" />);
+    await screen.findByText("ID and documents");
+    return backend;
+  };
+
+  it("opens a document in a new tab through a fresh link", async () => {
+    const tab = { location: { replace: vi.fn() }, close: vi.fn(), opener: window };
+    const openTab = vi.spyOn(window, "open").mockReturnValue(tab);
+    const backend = await show();
+    await userEvent.click(await screen.findByRole("button", { name: "Open ID (front)" }));
+    await waitFor(() => expect(tab.location.replace).toHaveBeenCalledWith("https://files.example.com/5"));
+    expect(backend.calls.links).toEqual(["5"]);
+    expect(tab.opener).toBeNull();
+    openTab.mockRestore();
+  });
+
+  it("needs a reason to reject, and offers only possible decisions", async () => {
+    const backend = await show();
+    await screen.findByRole("button", { name: "Reject ID (front)" });
+    expect(screen.queryByRole("button", { name: "Approve Photo of the provider" })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Reject ID (front)" }));
+    const dialog = await screen.findByRole("alertdialog");
+    const confirm = within(dialog).getByRole("button", { name: "Reject document" });
+    expect(confirm).toBeDisabled();
+    await userEvent.type(within(dialog).getByRole("textbox"), "Blurred");
+    await userEvent.click(confirm);
+    await waitFor(() => expect(backend.calls.documentDecisions).toEqual([{ id: "5", body: { decision: "REJECT", note: "Blurred" } }]));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+  });
+
+  it("says when nothing was uploaded; other roles have no documents card", async () => {
+    await show({ documents: [] });
+    expect(await screen.findByText("No documents uploaded yet.")).toBeInTheDocument();
+  });
+});

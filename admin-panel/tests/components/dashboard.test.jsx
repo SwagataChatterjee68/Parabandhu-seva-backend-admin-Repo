@@ -212,7 +212,7 @@ describe("Dashboard data states", () => {
     expect(card("Platform Commission")).toHaveTextContent("None recorded");
     expect(screen.getByText("Nothing is waiting for approval.")).toBeInTheDocument();
     expect(screen.getByText("No activity yet")).toBeInTheDocument();
-    await waitFor(() => expect(screen.getAllByText("No data in this period")).toHaveLength(4));
+    await waitFor(() => expect(screen.getAllByText("No data in this period")).toHaveLength(5));
     expect(screen.getByText("No new accounts were registered in the last 30 days.")).toBeInTheDocument();
   });
 
@@ -274,6 +274,17 @@ describe("Dashboard data states", () => {
   });
 });
 
+describe("Service bookings on the dashboard", () => {
+  it("services.approve: bookings, open complaints and the daily chart", async () => {
+    asAdmin("services.approve");
+    server.use(...dashboardBackend({ sections: sectionsWith(["serviceBookings"]), trends: (d) => trendsFixture(d, { keys: ["serviceBookings"] }) }).handlers);
+    renderWithProviders(<DashboardView />);
+    expect(await screen.findByRole("listitem", { name: "Service Bookings" })).toHaveTextContent(/64.*3 new today · 4 jobs today · 40 completed/);
+    expect(card("Open Complaints")).toHaveTextContent("2");
+    expect(await screen.findByRole("region", { name: "Service bookings" })).toHaveTextContent("60 in the last 30 days");
+  });
+});
+
 describe("Dashboard sections from the new layout", () => {
   it("shows the headline cards first, in the mockup order", async () => {
     server.use(...dashboardBackend().handlers);
@@ -323,13 +334,13 @@ describe("Dashboard sections from the new layout", () => {
     expect(screen.queryByRole("list", { name: "Revenue and earnings" })).not.toBeInTheDocument();
   });
 
-  it("roles.review: only the role-based service areas (all coming soon)", async () => {
+  it("roles.review: only the role-based service areas (only Service Providers is built)", async () => {
     asAdmin("roles.review");
     server.use(...dashboardBackend({ sections: sectionsWith(["providers", "riders", "roleRequests"]) }).handlers);
     renderWithProviders(<DashboardView />);
     const tiles = await screen.findByRole("list", { name: "Platform services" });
     expect(within(tiles).getAllByRole("listitem").map((li) => li.textContent.replace("Soon", ""))).toEqual(["Ride Booking", "Doctor Directory", "Legal Services", "Local Shop", "Service Providers"]);
-    expect(within(tiles).queryAllByRole("link")).toHaveLength(0);
+    expect(within(tiles).getAllByRole("link", { name: "Service Providers" })).toHaveLength(1);
     expect(screen.queryByRole("list", { name: "Users by status" })).not.toBeInTheDocument();
   });
 });

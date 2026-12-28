@@ -4,6 +4,8 @@ const controller = require('../controllers/user.controller');
 const { validate } = require('../middleware/validate');
 const { authenticateUser, requireRole } = require('../middleware/auth');
 const { changePasswordLimiter, deleteAccountLimiter } = require('../middleware/rateLimiters');
+const uploads = require('../controllers/upload.controller');
+const { documentTypeParams } = require('../validators/upload.validators');
 const { updateMeBody, changePasswordBody, deleteAccountBody, roleRequestBody, roleKeyParams, registerDeviceBody, deviceParams } = require('../validators/user.validators');
 
 const router = express.Router();
@@ -15,6 +17,12 @@ router.patch('/me', validate({ body: updateMeBody }), controller.updateMe);
 router.post('/me/password', changePasswordLimiter, validate({ body: changePasswordBody }), controller.changePassword);
 router.get('/me/deletion-check', controller.checkDeletion);
 router.post('/me/delete-account', deleteAccountLimiter, validate({ body: deleteAccountBody }), controller.deleteAccount);
+// Photos (services/upload.service.js). The body is the image file itself.
+router.put('/me/avatar', uploads.readImage, uploads.saveAvatar);
+router.delete('/me/avatar', uploads.removeAvatar);
+// Needs a provider application, not an approved provider role.
+router.get('/me/provider-documents', uploads.listOwnDocuments);
+router.put('/me/provider-documents/:documentType', validate({ params: documentTypeParams }), uploads.readImage, uploads.saveDocument);
 // This phone/browser for push notifications (services/push.service.js).
 router.post('/me/devices', validate({ body: registerDeviceBody }), controller.registerDevice);
 router.delete('/me/devices/:deviceId', validate({ params: deviceParams }), controller.removeDevice);

@@ -18,6 +18,7 @@ const SUMMARY_ACCESS = {
   riders: ['riders.manage', 'roles.review', 'reports.view'],
   roleRequests: ['roles.review'],
   services: ['services.approve', 'reports.view'],
+  serviceBookings: ['services.approve', 'reports.view'],
   products: ['products.approve', 'reports.view'],
   jobs: ['jobs.manage', 'reports.view'],
   restaurants: ['restaurants.manage', 'reports.view'],
@@ -39,6 +40,7 @@ const PENDING_APPROVAL_ACCESS = {
 
 const TREND_ACCESS = {
   registrations: ['users.view', 'reports.view'],
+  serviceBookings: ['services.approve', 'reports.view'],
   shoppingOrders: ['reports.view'],
   foodOrders: ['food_orders.view', 'reports.view'],
   payments: ['payments.view'],

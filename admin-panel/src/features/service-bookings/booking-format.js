@@ -168,6 +168,8 @@ const EVENT_LABELS = {
   BOOKING_DISPUTED: "Complaint from customer",
   BOOKING_DISPUTE_RESOLVED: "Complaint settled",
   BOOKING_CHAT_STARTED: "Chat started",
+  BOOKING_REMINDED: "Reminder sent",
+  BOOKING_ON_THE_WAY: "Provider on the way",
 };
 export const eventLabel = (eventType) =>
   EVENT_LABELS[eventType] ?? String(eventType ?? "").replace(/^BOOKING_/, "").replace(/_/g, " ").toLowerCase().replace(/^./, (c) => c.toUpperCase());

@@ -136,9 +136,11 @@ export function usersBackend({
   requestsTotal,
   request = (_id, roleKey) => requestDetail({ roleKey }),
   decide = (_id, roleKey, body) => ({ roleKey, user: { id: USER_ID }, previousStatus: "PENDING", status: body.decision === "APPROVE" ? "APPROVED" : "REJECTED" }),
+  documents = [],
+  decideDocument = (id, body) => ({ document: { id, status: body.decision === "APPROVE" ? "APPROVED" : "REJECTED" } }),
   listStatus = 200,
 } = {}) {
-  const calls = { users: [], user: [], status: [], requests: [], request: [], decisions: [], authHeaders: [] };
+  const calls = { users: [], user: [], status: [], requests: [], request: [], decisions: [], authHeaders: [], links: [], documentDecisions: [] };
   const wrap = (value, message) => (value instanceof Response ? value : ok(value, message));
 
   const handlers = [
@@ -167,6 +169,16 @@ export function usersBackend({
     http.get(`${API}/admin/role-requests/:userPublicId/:roleKey`, ({ params }) => {
       calls.request.push({ id: params.userPublicId, roleKey: params.roleKey });
       return wrap(request(params.userPublicId, params.roleKey, calls.request.length));
+    }),
+    http.get(`${API}/admin/users/:publicId/provider-documents`, () => ok({ items: documents })),
+    http.post(`${API}/admin/provider-documents/:id/link`, ({ params }) => {
+      calls.links.push(params.id);
+      return ok({ url: `https://files.example.com/${params.id}`, expiresInSeconds: 60 });
+    }),
+    http.post(`${API}/admin/provider-documents/:id/decision`, async ({ params, request: req }) => {
+      const body = await req.json();
+      calls.documentDecisions.push({ id: params.id, body });
+      return wrap(decideDocument(Number(params.id), body));
     }),
     http.post(`${API}/admin/role-requests/:userPublicId/:roleKey/decision`, async ({ params, request: req }) => {
       const body = await req.json();

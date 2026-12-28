@@ -12,6 +12,7 @@ export const FULL_SECTIONS = {
   riders: { active: 12, pendingApproval: 3 },
   roleRequests: { pending: 9, byRole: { SERVICE_PROVIDER: 6, SELLER: 0, EMPLOYER: 0, DOCTOR: 0, ADVOCATE: 0, RIDER: 3 } },
   services: { total: 80, active: 25, pendingApproval: 5, activeCategories: 8, activeServices: 25, activeProviderListings: 70 },
+  serviceBookings: { total: 64, pending: 5, inProgress: 7, completed: 40, cancelledOrRejected: 10, openComplaints: 2, createdToday: 3, scheduledToday: 4 },
   products: { total: 300, active: 280, pendingApproval: 14 },
   jobs: { total: 40, active: 22, pendingApproval: 2 },
   restaurants: { total: 18, approved: 15, openNow: 9, pendingApproval: 3 },
@@ -55,11 +56,12 @@ const countSeries = (dates, perDay) => ({
 });
 
 /** A /trends response. `empty: true` gives real zero series (nothing happened in the period). */
-export function trendsFixture(days, { keys = ["registrations", "shoppingOrders", "foodOrders", "payments", "revenue"], empty = false } = {}) {
+export function trendsFixture(days, { keys = ["registrations", "serviceBookings", "shoppingOrders", "foodOrders", "payments", "revenue"], empty = false } = {}) {
   const dates = datesFor(days);
   const perDay = empty ? 0 : 2;
   const all = {
     registrations: countSeries(dates, perDay),
+    serviceBookings: countSeries(dates, perDay),
     shoppingOrders: countSeries(dates, perDay),
     foodOrders: countSeries(dates, empty ? 0 : 1),
     payments: empty

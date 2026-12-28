@@ -20,6 +20,7 @@ import { userKeys } from "@/lib/api/users";
 import { dashboardKeys } from "@/lib/api/dashboard";
 import { errorMessage, formatDate, formatDateTime, initials } from "@/features/users/user-filters";
 import { userDetailHref } from "@/features/users/links";
+import { ProviderDocumentsCard } from "./ProviderDocumentsCard";
 import { fieldLabel, fieldValue } from "./profile-fields";
 import { CoverageConflictDialog } from "@/features/provider-coverage/CoverageConflictDialog";
 import { ProviderCoverageCard } from "@/features/provider-coverage/ProviderCoverageCard";
@@ -211,6 +212,7 @@ export function RoleRequestDetailView({ userPublicId, roleKey }) {
         </Card>
       </div>
 
+      {request.data.roleKey === "SERVICE_PROVIDER" && <ProviderDocumentsCard userPublicId={userPublicId} />}
       {request.data.roleKey === "SERVICE_PROVIDER" && <ProviderCoverageCard userPublicId={userPublicId} profile={profile} />}
 
       {lastDecision && (

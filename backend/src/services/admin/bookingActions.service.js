@@ -10,9 +10,10 @@
 const { getPrisma } = require('../../config/prisma');
 const audit = require('../audit.service');
 const ApiError = require('../../utils/ApiError');
-const { TRANSITIONS, EVENT_TYPES, CASH_PAYMENT, money } = require('../serviceBooking.rules');
+const { TRANSITIONS, EVENT_TYPES, money } = require('../serviceBooking.rules');
+const { correctCashPayment } = require('../commission.service');
 const { notifyBooking } = require('../bookingNotification.service');
-const { eventData, finalAmountFor, bookingNotFound, invalidTransition, statusChanged, loadReview, lockBooking, lockProvider } = require('../serviceBooking.service');
+const { eventData, finalAmountFor, bookingNotFound, invalidTransition, statusChanged, loadReview, forgetLocation, lockBooking, lockProvider } = require('../serviceBooking.service');
 const { refreshProviderRating } = require('../bookingFollowUp.service');
 
 const ACTIONS = {
@@ -39,7 +40,7 @@ const ACTIONS = {
     auditAction: 'SERVICE_BOOKING_AMOUNT_CORRECTED',
     fields: (b, { finalAmount }) => ({ finalAmount: finalAmountFor(b, finalAmount) }),
     // A typing mistake: the recorded cash payment had the same mistake.
-    after: (tx, row) => tx.payment.updateMany({ where: { ...CASH_PAYMENT, referenceId: row.id }, data: { amount: row.finalAmount } }),
+    after: correctCashPayment,
   },
   // A cash payment already recorded stays as it was; money handed back is settled in person.
   resolveDispute: {
@@ -101,6 +102,7 @@ const run = async (name, { admin, userId, bookingId, reason, finalAmount, req },
       reason,
     },
   });
+  await forgetLocation(prisma, row.id);
   await notifyBooking(action.notification, row, { ...deps, prisma, reason });
 };
 

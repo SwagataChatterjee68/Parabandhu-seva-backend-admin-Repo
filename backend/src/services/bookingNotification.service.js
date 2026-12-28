@@ -21,6 +21,7 @@ const KINDS = {
   REQUESTED: { to: 'PROVIDER', title: 'New booking request', body: (s, t) => `${s} on ${t}. Accept or reject it in the app.` },
   ACCEPTED: { to: 'CUSTOMER', title: 'Booking accepted', body: (s, t) => `Your ${s} booking on ${t} was accepted.` },
   REJECTED: { to: 'CUSTOMER', title: 'Booking not accepted', body: (s, t, row) => withReason(`The provider could not take your ${s} booking on ${t}.`, row) },
+  ON_THE_WAY: { to: 'CUSTOMER', title: 'Provider on the way', body: (s) => `The provider is on the way for your ${s} booking. See the location in the app.` },
   STARTED: { to: 'CUSTOMER', title: 'Work started', body: (s) => `The provider has started your ${s} service.` },
   COMPLETED: {
     to: 'CUSTOMER',
@@ -42,6 +43,8 @@ const KINDS = {
   REVIEWED: { to: 'PROVIDER', title: 'New review', body: (s) => `A customer reviewed your ${s} service.` },
   DISPUTED: { to: 'PROVIDER', title: 'Customer complaint', body: (s, t, row) => withReason(`The customer reported a problem with the ${s} booking on ${t}. Support will look into it.`, row) },
   DISPUTE_RESOLVED: { title: 'Complaint settled', body: (s, t, row) => withReason(`Support settled the complaint about the ${s} booking on ${t}. Final amount: ${amount(row)}.`, row) },
+  UNANSWERED: { title: 'Booking request closed', body: (s, t) => `The ${s} request for ${t} was not answered in time, so it was closed.` },
+  REMINDER: { title: 'Booking reminder', body: (s, t) => `Your ${s} booking is on ${t}.` },
   MESSAGE: { pushOnly: true, title: 'New message', body: (s) => `You have a new message about your ${s} booking.` }, // deps.to
   CANCELLED_BY_CUSTOMER: { to: 'PROVIDER', title: 'Booking cancelled by customer', body: (s, t, row) => withReason(`The ${s} booking on ${t} was cancelled.`, row) },
 };

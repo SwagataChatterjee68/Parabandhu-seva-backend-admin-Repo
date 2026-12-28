@@ -10,7 +10,7 @@
 const { getPrisma } = require('../../config/prisma');
 const ApiError = require('../../utils/ApiError');
 const { BOOKING_STATUSES } = require('../../validators/serviceBooking.validators');
-const { parseJson, money, paymentView, reviewView } = require('../serviceBooking.rules');
+const { parseJson, money, paymentView, commissionView, reviewView } = require('../serviceBooking.rules');
 const { loadPayments, loadReview } = require('../serviceBooking.service');
 
 const iso = (d) => (d instanceof Date ? d.toISOString() : d ? new Date(d).toISOString() : null);
@@ -236,6 +236,7 @@ const get = async ({ bookingId }, deps = {}) => {
       cancelledBy: row.cancelledBy ?? null,
       customerNote: row.customerNote ?? null,
       payment: paymentView(row, payments.get(row.id)),
+      commission: commissionView(payments.get(row.id)),
       review: reviewView(review),
     },
     serviceSnapshot: serviceSnapshotView(serviceSnap),

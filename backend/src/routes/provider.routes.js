@@ -88,6 +88,9 @@ router.post('/bookings/:bookingId/complete', validate({ ...bookingId, body: book
 router.post('/bookings/:bookingId/cancel', validate({ ...bookingId, body: bookingValidators.providerCancelBookingBody }), bookingController.cancelProviderBooking);
 router.post('/bookings/:bookingId/quote', validate({ ...bookingId, body: bookingValidators.quoteBody }), bookingController.sendQuote);
 router.post('/bookings/:bookingId/cash-received', validate({ ...bookingId, body: bookingValidators.emptyBody }), bookingController.markCashReceived);
+// On the way: PUT has its own per-user limit (30/min; rateLimiters.js).
+router.put('/bookings/:bookingId/location', validate({ ...bookingId, body: bookingValidators.locationBody }), bookingController.shareLocation);
+router.delete('/bookings/:bookingId/location', validate(bookingId), bookingController.stopLocation);
 // Chat of a booking. Own per-user limits (read 60/min, send 20/min; rateLimiters.js).
 router.get('/bookings/:bookingId/messages', validate({ ...bookingId, query: bookingValidators.messageListQuery }), bookingController.providerChat.list);
 router.post('/bookings/:bookingId/messages', validate({ ...bookingId, body: bookingValidators.sendMessageBody }), bookingController.providerChat.send);

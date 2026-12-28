@@ -54,7 +54,7 @@ describe("what each admin may see", () => {
   it("Super Admin: every card, queue and trend", () => {
     expect(visibleStatCards(FULL_SECTIONS, superAdmin)).toHaveLength(STAT_CARDS.length);
     expect(visibleApprovalQueues(FULL_SECTIONS, superAdmin)).toHaveLength(6);
-    expect(Object.keys(visibleTrends(trendsFixture(7).series, superAdmin))).toHaveLength(5);
+    expect(Object.keys(visibleTrends(trendsFixture(7).series, superAdmin))).toHaveLength(6);
   });
 
   it("a card is hidden when the permission is missing, even if data arrived", () => {

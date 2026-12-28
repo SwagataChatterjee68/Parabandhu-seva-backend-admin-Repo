@@ -63,7 +63,7 @@ const buildBaseSpec = () => ({
       '### Rate Limits',
       'Every `/api` request is counted by exactly one limiter. Over a limit: `429 RATE_LIMITED` with `retryAfterSeconds` and `RateLimit` / `RateLimit-Policy` headers.',
       '- **General API**: 100 requests / 15 minutes per signed-in user, otherwise per client IP (`RATE_LIMIT_GLOBAL_*`).',
-      '- **Dedicated per-user limits** (only with a valid app token; counted instead of the general limit): `GET /api/services/{publicId}/providers` 60 / minute; `GET /api/provider/availability` 30 / minute; `PATCH /api/provider/availability` 10 / minute; `POST /api/provider/availability/heartbeat` 6 / minute; booking chat: reading 60 / minute, sending 20 / minute.',
+      '- **Dedicated per-user limits** (only with a valid app token; counted instead of the general limit): `GET /api/services/{publicId}/providers` 60 / minute; `GET /api/provider/availability` 30 / minute; `PATCH /api/provider/availability` 10 / minute; `POST /api/provider/availability/heartbeat` 6 / minute; live location 30 / minute; booking chat: reading 60 / minute, sending 20 / minute.',
       '- **Admin API** (valid admin token): 600 / 15 minutes per admin, instead of the general limit.',
       '- **Authentication endpoints** keep their own limits in addition to the general limit (login, registration, Google sign-in, token refresh).',
       '- The client IP honours `TRUST_PROXY` only; `X-Forwarded-For` is ignored unless a proxy hop is trusted.',
@@ -917,6 +917,7 @@ const buildBaseSpec = () => ({
           canChat: { type: 'boolean', description: 'Detail only: messages can be sent now' },
           unreadMessages: { type: 'integer', description: 'Detail only' },
           canDecideQuote: { type: 'boolean', description: 'Detail only' },
+          canTrackProvider: { type: 'boolean' },
           canReview: { type: 'boolean', description: 'Detail only' },
           canDispute: { type: 'boolean', description: 'Detail only' },
           cancelDeadline: { type: 'string', format: 'date-time', nullable: true, description: 'ACCEPTED bookings: last moment to cancel' },
@@ -993,6 +994,7 @@ const buildBaseSpec = () => ({
           canAccept: { type: 'boolean' },
           canReject: { type: 'boolean' },
           canStart: { type: 'boolean' },
+          canShareLocation: { type: 'boolean' },
           canUpdateProgress: { type: 'boolean' },
           canComplete: { type: 'boolean' },
           canCancel: { type: 'boolean' },
@@ -3793,6 +3795,58 @@ const buildBaseSpec = () => ({
         },
       },
     },
+    '/api/provider/bookings/{bookingId}/location': {
+      put: {
+        tags: ['Service Bookings'],
+        summary: 'Send the current position while on the way',
+        description: 'Only while `canShareLocation`: ACCEPTED, from 2 hours before until 4 hours after the booked time. Send every `updateEverySeconds`. Only the latest position is kept; the first one notifies the customer. Sharing ends by itself when the work starts or the booking is cancelled or moved.\n\nRate limit: 30 requests / minute per user, counted instead of the general limit.',
+        security: [{ AppBearerAuth: [] }],
+        parameters: [activeRoleHeaderParam, { name: 'bookingId', in: 'path', required: true, schema: { type: 'integer', minimum: 1 } }],
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: { type: 'object', required: ['latitude', 'longitude'], additionalProperties: false, properties: { latitude: { type: 'number', minimum: -90, maximum: 90 }, longitude: { type: 'number', minimum: -180, maximum: 180 } } }, example: { latitude: 22.58, longitude: 88.37 } } },
+        },
+        responses: {
+          200: { description: '`{ sharing: true, updateEverySeconds }`' },
+          400: errorRef('Validation error'),
+          ...commonAuthErrors,
+          403: errorRef('SERVICE_PROVIDER role required'),
+          404: errorRef('BOOKING_NOT_FOUND'),
+          409: errorRef('LOCATION_NOT_ALLOWED'),
+          429: dedicatedLimitError('Too many location requests. Please wait a moment and try again.'),
+        },
+      },
+      delete: {
+        tags: ['Service Bookings'],
+        summary: 'Stop sharing the position',
+        security: [{ AppBearerAuth: [] }],
+        parameters: [activeRoleHeaderParam, { name: 'bookingId', in: 'path', required: true, schema: { type: 'integer', minimum: 1 } }],
+        responses: {
+          200: { description: '`{ sharing: false }`; the position is deleted' },
+          400: errorRef('Validation error'),
+          ...commonAuthErrors,
+          403: errorRef('SERVICE_PROVIDER role required'),
+          404: errorRef('BOOKING_NOT_FOUND'),
+        },
+      },
+    },
+    '/api/customer/bookings/{bookingId}/provider-location': {
+      get: {
+        tags: ['Service Bookings'],
+        summary: 'Where the provider is, on the way to the booking',
+        description: '`location` is null while the provider is not sharing or was silent for 10 minutes. `isLive` is false when the position is older than 60 seconds. `distanceKm` is a straight line.\n\nRate limit: 30 requests / minute per user, counted instead of the general limit.',
+        security: [{ AppBearerAuth: [] }],
+        parameters: [activeRoleHeaderParam, { name: 'bookingId', in: 'path', required: true, schema: { type: 'integer', minimum: 1 } }],
+        responses: {
+          200: { description: '`{ canTrack, location: { latitude, longitude, updatedAt, isLive, distanceKm } | null, refreshAfterSeconds }`' },
+          400: errorRef('Validation error'),
+          ...commonAuthErrors,
+          403: errorRef('CUSTOMER role required'),
+          404: errorRef('BOOKING_NOT_FOUND'),
+          429: dedicatedLimitError('Too many location requests. Please wait a moment and try again.'),
+        },
+      },
+    },
     '/api/customer/bookings/{bookingId}/messages': {
       get: {
         tags: ['Service Bookings'],
@@ -4258,6 +4312,69 @@ const buildBaseSpec = () => ({
             message: 'These settings were changed by someone else after you opened them. Reload to see the current values, then save again.',
             code: 'SETTINGS_CHANGED',
           }),
+        },
+      },
+    },
+    '/api/admin/service-providers': {
+      get: {
+        tags: ['Admin Service Bookings'],
+        summary: 'Service providers with rating, booking counts, complaints and commission (providers.manage or roles.review)',
+        security: [{ AdminBearerAuth: [] }],
+        parameters: [
+          { name: 'q', in: 'query', schema: { type: 'string', maxLength: 100 }, description: 'Name or display name' },
+          { name: 'status', in: 'query', schema: { type: 'string', enum: ['PENDING', 'APPROVED', 'REJECTED', 'SUSPENDED'] } },
+          { name: 'sort', in: 'query', schema: { type: 'string', enum: ['newest', 'rating', 'completed', 'complaints', 'cancelled'], default: 'newest' } },
+          { name: 'page', in: 'query', schema: { type: 'integer', minimum: 1, default: 1 } },
+          { name: 'pageSize', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 50, default: 20 } },
+        ],
+        responses: {
+          200: { description: '`{ items, statusCounts, pagination }`. `unanswered`: requests closed because the provider did not answer in time. `money` is null without payments.view.' },
+          400: errorRef('Invalid query parameter'),
+          ...commonAuthErrors,
+          403: errorRef('providers.manage or roles.review permission required'),
+        },
+      },
+    },
+    '/api/admin/settings/commission': {
+      get: {
+        tags: ['Admin Service Bookings'],
+        summary: 'Commission percentage of Local Service bookings, limits, last changes and the save version (commissions.manage)',
+        security: [{ AdminBearerAuth: [] }],
+        responses: {
+          200: { description: '`{ commissionPercent (null: never set), limits, version, history }`' },
+          400: errorRef('Unknown query parameter'),
+          ...commonAuthErrors,
+          403: errorRef('commissions.manage permission required'),
+        },
+      },
+      put: {
+        tags: ['Admin Service Bookings'],
+        summary: 'Change the commission percentage (commissions.manage)',
+        description:
+          'Applies to cash payments the provider confirms from now on; recorded payments keep their rate. 0 means no commission. Audited as COMMISSION_UPDATED.',
+        security: [{ AdminBearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                additionalProperties: false,
+                required: ['commissionPercent', 'expectedVersion'],
+                properties: {
+                  commissionPercent: { type: 'number', minimum: 0, maximum: 50, example: 10, description: 'At most 2 decimals' },
+                  expectedVersion: { type: 'string', example: 'none', description: '`version` from the GET' },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          200: { description: 'Saved (same view as GET, plus `changed`)' },
+          400: errorRef('Validation error'),
+          ...commonAuthErrors,
+          403: errorRef('commissions.manage permission required'),
+          409: errorRef('Changed by someone else since it was loaded (`SETTINGS_CHANGED`)'),
         },
       },
     },

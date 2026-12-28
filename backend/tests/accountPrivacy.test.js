@@ -54,10 +54,13 @@ before(async () => {
 const fakeDb = ({ hash = passwordHash, googleUid = null, admin = 0, status = 'ACTIVE', bookings = 0, wallet = 0 } = {}) => {
   const log = [];
   const state = { committed: false };
+  const removed = [];
   const run = async (sql, params) => {
     log.push({ sql, params });
     if (/password_hash, \(SELECT/.test(sql)) return [{ password_hash: hash, admin_rows: admin }];
     if (/SELECT provider_uid/.test(sql)) return googleUid ? [{ provider_uid: googleUid }] : [];
+    if (/SELECT public_id, avatar_url/.test(sql)) return [{ public_id: 'u-7', avatar_url: 'https://files.test/avatars/u-7/a.jpg' }];
+    if (/SELECT d\.document_url/.test(sql)) return [{ document_url: 'provider-documents/x.jpg' }];
     if (/FOR UPDATE/.test(sql)) return [{ public_id: 'u-7', status }];
     if (/COUNT\(\*\) AS total FROM service_bookings b WHERE/.test(sql)) return [{ total: bookings }];
     if (/COUNT\(\*\) AS total FROM wallets/.test(sql)) return [{ total: wallet }];
@@ -67,9 +70,11 @@ const fakeDb = ({ hash = passwordHash, googleUid = null, admin = 0, status = 'AC
   return {
     log,
     state,
+    removed,
     writes: () => log.filter((e) => !/^\s*SELECT/.test(e.sql)),
     deps: {
       query: run,
+      storage: { keyOf: (u) => u.replace('https://files.test/', ''), remove: async (key) => removed.push([key, state.committed]) },
       withTransaction: async (fn) => {
         const result = await fn({ execute: async (sql, params) => [await run(sql, params)] });
         state.committed = true;
@@ -104,6 +109,7 @@ describe('Delete account', () => {
     const db = fakeDb();
     assert.deepEqual(await remove(db, { password: PASSWORD }), { deleted: true });
     assert.equal(db.state.committed, true);
+    assert.deepEqual(db.removed, [['avatars/u-7/a.jpg', true], ['provider-documents/x.jpg', true]], 'files go after the commit');
     const find = (re) => db.log.find((e) => re.test(e.sql));
     const user = find(/^\s*UPDATE users/);
     for (const part of ['phone = NULL', 'email = NULL', 'password_hash = NULL', "status = 'DELETED'", 'deleted_at = CURRENT_TIMESTAMP(3)']) {
@@ -111,6 +117,7 @@ describe('Delete account', () => {
     }
     assert.deepEqual(user.params, ['Deleted user', 7]);
     for (const table of ['user_auth_identities', 'user_addresses', 'user_devices', 'user_roles']) assert.ok(find(new RegExp(`DELETE FROM ${table} `)), table);
+    assert.ok(find(/DELETE FROM service_booking_locations/));
     assert.match(find(/UPDATE messages/).sql, /body = NULL/);
     const sessions = find(/UPDATE auth_sessions/);
     assert.deepEqual(sessions.params, ['ACCOUNT_DELETED', 7, null, null, null, null]);

@@ -1,5 +1,6 @@
 import {
   Bike,
+  CalendarCheck,
   BriefcaseBusiness,
   ClipboardCheck,
   ClipboardList,
@@ -9,6 +10,7 @@ import {
   FileCheck2,
   FolderKanban,
   IndianRupee,
+  MessageSquareWarning,
   Package,
   ShoppingBag,
   ShoppingCart,
@@ -55,6 +57,8 @@ export const STAT_CARDS = [
     emptyValue: "None recorded",
     hint: () => "Commission recorded so far",
   },
+  { key: "service-bookings", section: "serviceBookings", label: "Service Bookings", icon: CalendarCheck, tone: "sky", value: (s) => n(s.total), hint: (s) => `${n(s.createdToday)} new today · ${n(s.scheduledToday)} jobs today · ${n(s.completed)} completed` },
+  { key: "booking-complaints", section: "serviceBookings", label: "Open Complaints", icon: MessageSquareWarning, tone: "rose", value: (s) => n(s.openComplaints), hint: () => "Bookings waiting for a decision" },
   { key: "customers", section: "users", label: "Total Customers", icon: UserRound, tone: "teal", value: (s) => n(s.customers), hint: () => "Accounts with the Customer role" },
   { key: "providers", section: "providers", label: "Total Providers", icon: Wrench, tone: "green", value: (s) => n(s.active), hint: (s) => `${n(s.pendingApproval)} awaiting approval` },
   { key: "role-requests", section: "roleRequests", label: "Pending Role Requests", icon: ClipboardList, tone: "orange", value: (s) => n(s.pending), hint: () => "Waiting for review" },

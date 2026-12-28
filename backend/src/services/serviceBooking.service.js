@@ -60,6 +60,15 @@ const statusChanged = () =>
 const lockCustomer = (tx, userId) => tx.$queryRaw`SELECT id FROM users WHERE id = ${userId} FOR UPDATE`;
 
 const lockBooking = (tx, bookingId) => tx.$queryRaw`SELECT id FROM service_bookings WHERE id = ${bookingId} FOR UPDATE`;
+// The provider's live position goes when the booking leaves ACCEPTED. Best effort, after the
+// change is saved: a position left behind is never shown (rules.canShareLocation) and goes later.
+const forgetLocation = async (prisma, bookingId) => {
+  try {
+    await prisma.serviceBookingLocation.deleteMany({ where: { bookingId } });
+  } catch (err) {
+    if (process.env.NODE_ENV !== 'test') console.error('[bookings] live location not deleted:', err.code || err.name);
+  }
+};
 const lockProvider = (tx, providerId) => tx.$queryRaw`SELECT id FROM provider_profiles WHERE id = ${providerId} FOR UPDATE`;
 
 // A provider's accepted bookings start at least settings.slotMinutes apart. There is no
@@ -176,7 +185,7 @@ const loadPayments = async (prisma, rows) => {
   if (!ids.length) return new Map();
   const payments = await prisma.payment.findMany({
     where: { ...rules.CASH_PAYMENT, referenceId: { in: ids } },
-    select: { referenceId: true, amount: true, paidAt: true },
+    select: { referenceId: true, amount: true, paidAt: true, commission: { select: { commissionPercentSnapshot: true, commissionAmount: true, netAmount: true } } },
   });
   return new Map(payments.map((p) => [p.referenceId, p]));
 };
@@ -594,6 +603,7 @@ const transitionExecution = async ({ userId, bookingId, action, note = null, fie
     });
     return tx.serviceBooking.findFirst({ where: { id: booking.id, providerId: profile.id } });
   });
+  await forgetLocation(prisma, row.id);
   await notifyBooking(notification, row, { ...deps, prisma });
   return providerDetail(prisma, row, { now });
 };
@@ -734,6 +744,7 @@ const reschedule = async ({ userId, bookingId, scheduledAt }, deps = {}) => {
     });
     return tx.serviceBooking.findFirst({ where: { id: booking.id, customerId } });
   });
+  await forgetLocation(prisma, row.id);
   await notifyBooking('RESCHEDULED', row, { ...deps, prisma });
   return customerDetail(prisma, row, { now, settings });
 };
@@ -770,7 +781,10 @@ const cancel = async ({ userId, bookingId, reason = null }, deps = {}) => {
     });
     return { row: await tx.serviceBooking.findFirst({ where: { id: booking.id, customerId } }), alreadyCancelled: false };
   });
-  if (!result.alreadyCancelled) await notifyBooking('CANCELLED_BY_CUSTOMER', result.row, { ...deps, prisma });
+  if (!result.alreadyCancelled) {
+    await forgetLocation(prisma, result.row.id);
+    await notifyBooking('CANCELLED_BY_CUSTOMER', result.row, { ...deps, prisma });
+  }
   return { booking: await customerView(prisma, result.row, { now, settings }), alreadyCancelled: result.alreadyCancelled };
 };
 
@@ -794,6 +808,7 @@ module.exports = {
   loadReview,
   loadBookingEvents,
   countUnread,
+  forgetLocation,
   lockBooking,
   lockProvider,
   eventData,

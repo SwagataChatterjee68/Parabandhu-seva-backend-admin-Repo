@@ -140,6 +140,34 @@ const SECTION_QUERIES = {
 
   services: () => computeServicesSection(),
 
+  // "Today" is the calendar day in the reporting time zone.
+  serviceBookings: async () => {
+    const offset = config.reporting.utcOffset;
+    const today = periodParams(await periodFor(1, offset), offset);
+    const row = await first(
+      `SELECT COUNT(*) AS total,
+              COALESCE(SUM(status = 'REQUESTED'), 0) AS pending,
+              COALESCE(SUM(status IN ('ACCEPTED','IN_PROGRESS')), 0) AS in_progress,
+              COALESCE(SUM(status = 'COMPLETED'), 0) AS completed,
+              COALESCE(SUM(status IN ('CANCELLED','REJECTED')), 0) AS cancelled,
+              COALESCE(SUM(status = 'DISPUTED'), 0) AS open_complaints,
+              COALESCE(SUM(${inPeriod('created_at')}), 0) AS created_today,
+              COALESCE(SUM(${inPeriod('scheduled_at')} AND status NOT IN ('CANCELLED','REJECTED')), 0) AS scheduled_today
+         FROM service_bookings`,
+      [...today, ...today]
+    );
+    return {
+      total: toCount(row.total),
+      pending: toCount(row.pending),
+      inProgress: toCount(row.in_progress),
+      completed: toCount(row.completed),
+      cancelledOrRejected: toCount(row.cancelled),
+      openComplaints: toCount(row.open_complaints),
+      createdToday: toCount(row.created_today),
+      scheduledToday: toCount(row.scheduled_today),
+    };
+  },
+
 
   products: async () => {
     const row = await first(
@@ -383,6 +411,7 @@ const CAPTURED_WHERE = 'p.status IN (?)';
 
 const TREND_QUERIES = {
   registrations: (period, offset) => countSeries(period, offset, { source: 'users', dateExpr: 'created_at' }),
+  serviceBookings: (period, offset) => countSeries(period, offset, { source: 'service_bookings', dateExpr: 'created_at' }),
   shoppingOrders: (period, offset) => countSeries(period, offset, { source: 'orders', dateExpr: 'created_at' }),
   foodOrders: (period, offset) => countSeries(period, offset, { source: 'food_orders', dateExpr: 'created_at' }),
   // Captured payments, dated by when they were paid (or created, if paid_at is missing).

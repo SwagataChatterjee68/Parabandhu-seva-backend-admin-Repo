@@ -222,6 +222,8 @@ const makeDb = () => {
   const payments = [];
   const reviews = [];
   prisma.payments = payments;
+  prisma.commissionRules = [];
+  prisma.commissionRule = { findMany: async () => [...prisma.commissionRules].reverse() };
   prisma.reviews = reviews;
   prisma.payment = { findMany: async ({ where }) => payments.filter((p) => where.referenceId.in.includes(p.referenceId)) };
   prisma.review = { findUnique: async ({ where }) => reviews.find((r) => r.id === where.id) || null };
@@ -250,7 +252,14 @@ const makeDb = () => {
       const settingsLock = tx.$queryRaw;
       tx.$queryRaw = async (strings, ...values) => (strings.join('?').includes('platform_settings') ? settingsLock(strings, ...values) : []);
       tx.payment = {
-        updateMany: async ({ where, data }) => payments.filter((p) => p.referenceId === where.referenceId).forEach((p) => Object.assign(p, data)),
+        findFirst: async ({ where }) => payments.find((p) => p.referenceId === where.referenceId) || null,
+        update: async ({ where, data }) => Object.assign(payments.find((p) => p.id === where.id), data),
+      };
+      tx.commission = { update: async ({ where, data }) => Object.assign(payments.find((p) => p.id === where.paymentId).commission, data) };
+      tx.commissionRule = {
+        findFirst: async () => prisma.commissionRules.findLast((r) => r.isActive) || null,
+        updateMany: async ({ data }) => prisma.commissionRules.filter((r) => r.isActive).forEach((r) => Object.assign(r, data)),
+        create: async ({ data }) => prisma.commissionRules.push({ id: BigInt(prisma.commissionRules.length + 1), isActive: true, effectiveUntil: null, ...data }),
       };
       tx.review = {
         ...prisma.review,
@@ -813,6 +822,56 @@ describe('HTTP routes (stubbed admin login, in-memory Prisma)', () => {
     rules.clearBookingSettingsCache();
   });
 
+  test('service providers: permission and query checks', async () => {
+    await withServer(async (server) => {
+      const get = (query, who) => call(server, 'GET', `/api/admin/service-providers${query}`, who ? as(who) : undefined);
+      assert.equal((await get('')).status, 401);
+      const denied = await get('', 'services');
+      assert.deepEqual([denied.status, denied.json.code], [403, 'PERMISSION_DENIED']);
+      for (const bad of ['?status=OPEN', '?sort=name', '?pageSize=51', '?phone=1']) assert.equal((await get(bad, 'super')).status, 400, bad);
+    });
+  });
+
+  test('service providers: filters are bound, never written into the SQL', async () => {
+    const calls = [];
+    const queryText = async (sql, params) => {
+      calls.push({ sql, params });
+      return sql.includes('GROUP BY p.verification_status') ? [{ status: 'APPROVED', n: 3 }, { status: 'PENDING', n: 2 }] : [];
+    };
+    const { list } = require('../src/services/admin/serviceProviders.service');
+    const out = await list({ q: "50%' OR 1=1", status: 'APPROVED', sort: 'rating', page: 2, pageSize: 10 }, { queryText });
+    assert.deepEqual(out.pagination, { page: 2, pageSize: 10, total: 3 });
+    assert.deepEqual(out.statusCounts, { PENDING: 2, APPROVED: 3, REJECTED: 0, SUSPENDED: 0 });
+    assert.equal(calls[0].sql.includes('1=1'), false);
+    assert.deepEqual(calls[0].params, ["%50\\%' OR 1=1%", "%50\\%' OR 1=1%", 'APPROVED', 10, 10]);
+  });
+
+  test('commission: needs commissions.manage; set, changed, history kept, stale save refused, audited', async () => {
+    currentDb = makeDb();
+    audits.length = 0;
+    const url = '/api/admin/settings/commission';
+    await withServer(async (server) => {
+      const put = (commissionPercent, expectedVersion, who = 'super', extra = {}) =>
+        call(server, 'PUT', url, { body: { commissionPercent, expectedVersion, ...extra }, ...as(who) });
+      assert.equal((await call(server, 'GET', url)).status, 401);
+      assert.equal((await call(server, 'GET', url, as('services'))).status, 403);
+      assert.equal((await put(10, 'none', 'services')).status, 403);
+      for (const bad of [-1, 50.01, 10.123, '10', null]) assert.equal((await put(bad, 'none')).status, 400, String(bad));
+      assert.equal((await put(10, 'none', 'super', { fixedFee: 5 })).status, 400);
+
+      const first = await call(server, 'GET', url, as('super'));
+      assert.deepEqual([first.status, first.json.data.commissionPercent, first.json.data.version], [200, null, 'none']);
+      const saved = await put(10, 'none');
+      assert.deepEqual([saved.status, saved.json.data.commissionPercent, saved.json.data.version, saved.json.data.changed], [200, '10.00', '1', true]);
+      const stale = await put(20, 'none');
+      assert.deepEqual([stale.status, stale.json.code], [409, 'SETTINGS_CHANGED']);
+      assert.equal((await put(10, '1')).json.data.changed, false);
+      const next = await put(12.5, '1');
+      assert.deepEqual(next.json.data.history.map((h) => [h.commissionPercent, h.isActive, Boolean(h.effectiveUntil)]), [['12.50', true, false], ['10.00', false, true]]);
+    });
+    assert.deepEqual(audits.map((a) => [a.action, a.metadata.before, a.metadata.after]), [['COMMISSION_UPDATED', null, '10.00'], ['COMMISSION_UPDATED', '10.00', '12.50']]);
+  });
+
   test('support actions: complete, correct the amount, cancel; event, audit and both sides notified', async () => {
     currentDb = makeDb();
     audits.length = 0;
@@ -879,7 +938,13 @@ describe('HTTP routes (stubbed admin login, in-memory Prisma)', () => {
     audits.length = 0;
     const b = currentDb.bookings.find((x) => x.id === 2n);
     Object.assign(b, { status: 'DISPUTED', finalAmount: dec('650.00'), statusReason: 'Still leaking' });
-    currentDb.payments.push({ referenceId: 2n, amount: dec('650.00'), paidAt: new Date('2026-12-21T09:00:00Z') });
+    currentDb.payments.push({
+      id: 9n,
+      referenceId: 2n,
+      amount: dec('650.00'),
+      paidAt: new Date('2026-12-21T09:00:00Z'),
+      commission: { commissionPercentSnapshot: dec('10.00'), commissionAmount: dec('65.00'), netAmount: dec('585.00') },
+    });
     currentDb.reviews.push({ id: 7n, rating: 1, comment: 'rude words', targetUserId: 601n, createdAt: new Date('2026-12-21T10:00:00Z') });
     currentDb.events.push({ id: 50n, bookingId: 2n, eventType: 'BOOKING_REVIEWED', fromStatus: 'COMPLETED', toStatus: 'COMPLETED', actorUserId: 501n, actorRole: 'CUSTOMER', reason: null, metadata: '{"reviewId":7}', createdAt: new Date('2026-12-21T10:00:00Z'), actorUser: null });
     await withServer(async (server) => {
@@ -895,6 +960,7 @@ describe('HTTP routes (stubbed admin login, in-memory Prisma)', () => {
 
       const corrected = await call(server, 'PATCH', url('final-amount'), { body: { finalAmount: 300, reason: 'Agreed on 300' }, ...as('services') });
       assert.equal(corrected.json.data.booking.payment.amount, '300.00');
+      assert.deepEqual(corrected.json.data.booking.commission, { percent: '10.00', amount: '30.00', netAmount: '270.00' });
 
       const removed = await call(server, 'DELETE', url('review'), { body: { reason: 'Abusive language' }, ...as('services') });
       assert.equal(removed.status, 200, JSON.stringify(removed.json));

@@ -1302,6 +1302,7 @@ model ServiceBooking {
   provider        ProviderProfile            @relation(fields: [providerId], references: [id], onUpdate: Restrict, map: "fk_service_bookings_provider")
   service         ServiceListing             @relation(fields: [serviceId], references: [id], onUpdate: Restrict, map: "fk_service_bookings_service")
   events          ServiceBookingEvent[]
+  location        ServiceBookingLocation?
   serviceQuotes   ServiceQuote[]
   serviceTimeLogs ServiceTimeLog[]
 
@@ -1311,6 +1312,20 @@ model ServiceBooking {
   @@index([customerId, createdAt], map: "idx_service_bookings_customer")
   @@index([providerId, status, scheduledAt], map: "idx_service_bookings_provider")
   @@map("service_bookings")
+}
+
+/// The provider's latest position on the way to a booking (one row while sharing, no
+/// history). Deleted when sharing ends. See services/bookingLocation.service.js.
+model ServiceBookingLocation {
+  bookingId BigInt         @id @map("booking_id") @db.UnsignedBigInt
+  latitude  Decimal        @db.Decimal(10, 7)
+  longitude Decimal        @db.Decimal(10, 7)
+  /// Always written by the API (server clock).
+  updatedAt DateTime       @map("updated_at")
+  booking   ServiceBooking @relation(fields: [bookingId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_service_booking_locations_booking")
+
+  @@index([updatedAt], map: "idx_service_booking_locations_updated")
+  @@map("service_booking_locations")
 }
 
 /// Phase 6.8: append-only history of a booking's status changes (who, when, why).

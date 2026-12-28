@@ -5,6 +5,7 @@ const providerHours = require('../services/providerHours.service');
 const quotes = require('../services/bookingQuote.service');
 const followUp = require('../services/bookingFollowUp.service');
 const chat = require('../services/bookingChat.service');
+const location = require('../services/bookingLocation.service');
 
 // POST /api/services/:publicId/bookings  (201 created; 200 when an idempotencyKey replays)
 const createBooking = async (req, res) => {
@@ -166,7 +167,22 @@ const chatHandlers = (side) => ({
   },
 });
 
+const shareLocation = async (req, res) => {
+  res.json({ success: true, message: 'Location shared', data: await location.share(own(req)) });
+};
+
+const stopLocation = async (req, res) => {
+  res.json({ success: true, message: 'Location sharing stopped', data: await location.stop(own(req)) });
+};
+
+const getProviderLocation = async (req, res) => {
+  res.json({ success: true, message: 'Provider location', data: await location.getForCustomer(own(req)) });
+};
+
 module.exports = {
+  shareLocation,
+  stopLocation,
+  getProviderLocation,
   customerChat: chatHandlers('CUSTOMER'),
   providerChat: chatHandlers('PROVIDER'),
   getWorkingHours,

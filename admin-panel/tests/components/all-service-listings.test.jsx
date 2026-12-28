@@ -177,8 +177,10 @@ describe("Sidebar navigation & live badges", () => {
     const byKey = Object.fromEntries(servicesGroup.items.map((i) => [i.key, i]));
     expect(byKey["service-listings"].available).toBe(true);
     expect(byKey["service-listing-pending-approvals"].available).toBe(true);
-    expect(byKey.providers.available).toBe(false);
-    expect(byKey["provider-approvals"].available).toBe(false);
+    expect(byKey.providers.available).toBe(true);
+    expect(byKey["provider-approvals"].available).toBe(true);
+    expect(findActiveNavKey(NAV_GROUPS, "/dashboard/providers")).toBe("providers");
+    expect(findActiveNavKey(NAV_GROUPS, "/dashboard/providers", "status=PENDING")).toBe("provider-approvals");
 
     expect(findActiveNavKey(NAV_GROUPS, "/dashboard/service-listings")).toBe("service-listings");
     expect(findActiveNavKey(NAV_GROUPS, "/dashboard/service-listings/pending-approvals")).toBe("service-listing-pending-approvals");

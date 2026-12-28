@@ -4,6 +4,9 @@
  *   GET  /api/admin/role-requests?status=ALL|PENDING|...&roleKey&q&page&pageSize
  *   GET  /api/admin/role-requests/:userPublicId/:roleKey
  *   POST /api/admin/role-requests/:userPublicId/:roleKey/decision   { decision, note? }
+ *   GET  /api/admin/users/:userPublicId/provider-documents
+ *   POST /api/admin/provider-documents/:documentId/link       -> { url, expiresInSeconds }
+ *   POST /api/admin/provider-documents/:documentId/decision   { decision, note? }
  */
 import { apiRequest } from "./client";
 
@@ -33,9 +36,23 @@ export const getRoleRequest = (userPublicId, roleKey, signal) =>
 export const decideRoleRequest = (userPublicId, roleKey, body) =>
   apiRequest(`${requestPath(userPublicId, roleKey)}/decision`, { auth: true, method: "POST", body });
 
+export const listProviderDocuments = (userPublicId, signal) =>
+  apiRequest(`/admin/users/${encodeURIComponent(userPublicId)}/provider-documents`, { auth: true, signal });
+
+/** @param {number} documentId */
+export const getProviderDocumentLink = (documentId) => apiRequest(`/admin/provider-documents/${documentId}/link`, { auth: true, method: "POST" });
+
+/**
+ * @param {number} documentId
+ * @param {{ decision: "APPROVE" | "REJECT", note?: string }} body
+ */
+export const decideProviderDocument = (documentId, body) =>
+  apiRequest(`/admin/provider-documents/${documentId}/decision`, { auth: true, method: "POST", body });
+
 export const roleRequestKeys = {
   all: ["role-requests"],
   lists: () => ["role-requests", "list"],
   list: (params) => ["role-requests", "list", params],
+  documents: (userPublicId) => ["provider-documents", userPublicId],
   detail: (userPublicId, roleKey) => ["role-requests", "detail", userPublicId, roleKey],
 };

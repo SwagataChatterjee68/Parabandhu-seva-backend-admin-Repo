@@ -161,7 +161,7 @@ const sortRows = (rows, orderBy) => {
 const tick = () => new Promise((r) => setImmediate(r));
 
 const makeDb = (over = {}) => {
-  const data = { ...fixtures(), bookings: [], events: [], notifications: [], payments: [], reviews: [], quotes: [], hours: [], participants: [], messages: [], ...over };
+  const data = { ...fixtures(), bookings: [], events: [], notifications: [], payments: [], reviews: [], quotes: [], hours: [], participants: [], messages: [], locations: [], ...over };
   let clock = NOW.getTime(); // each message one second after the previous one
   const uncovered = new Set(); // listing ids whose coverage does not include the address
   const rawQueries = [];
@@ -190,10 +190,13 @@ const makeDb = (over = {}) => {
       findFirst: async ({ where }) => data.payments.find((p) => match(p, where)) || null,
       findMany: async ({ where }) => data.payments.filter((p) => match(p, where)),
       create: async ({ data: d }) => {
-        data.payments.push(d);
-        return d;
+        const row = { id: BigInt(data.payments.length + 1), ...d };
+        data.payments.push(row);
+        return row;
       },
     },
+    commissionRule: { findFirst: async () => data.commissionRule || null },
+    commission: { create: async ({ data: d }) => (data.payments.find((p) => p.id === d.paymentId).commission = d) },
     providerWorkingHour: {
       findMany: async ({ where, orderBy }) => sortRows(data.hours.filter((h) => match(h, where)), orderBy),
       deleteMany: async ({ where }) => (data.hours = data.hours.filter((h) => !match(h, where))),
@@ -224,6 +227,20 @@ const makeDb = (over = {}) => {
         sortRows(data.reviews.filter((r) => match(r, where)), orderBy)
           .slice(skip, skip + take)
           .map((r) => ({ ...r, reviewerUser: data.users.find((u) => u.id === r.reviewerUserId) })),
+    },
+    serviceBookingLocation: {
+      findUnique: async ({ where }) => data.locations.find((l) => match(l, where)) || null,
+      updateMany: async ({ where, data: d }) => {
+        const rows = data.locations.filter((l) => match(l, where));
+        rows.forEach((l) => Object.assign(l, d));
+        return { count: rows.length };
+      },
+      upsert: async ({ where, create, update }) => {
+        const row = data.locations.find((l) => match(l, where));
+        if (row) Object.assign(row, update);
+        else data.locations.push({ ...create });
+      },
+      deleteMany: async ({ where }) => (data.locations = data.locations.filter((l) => !match(l, where))),
     },
     conversation: {
       create: async ({ data: d }) => {
@@ -302,7 +319,7 @@ const makeDb = (over = {}) => {
     },
   });
   const eventApi = (journal) => ({
-    findFirst: async ({ where }) => data.events.find((e) => match(e, where)) || null,
+    findFirst: async ({ where, orderBy }) => sortRows(data.events.filter((e) => match(e, where)), orderBy)[0] || null,
     findMany: async ({ where, orderBy }) =>
       sortRows(data.events.filter((e) => match(e, where)), orderBy).map((e) => ({ ...e })),
     create: async ({ data: d }) => {
@@ -401,9 +418,12 @@ const validators = require('../src/validators/serviceBooking.validators');
 const service = require('../src/services/serviceBooking.service');
 const rules = require('../src/services/serviceBooking.rules');
 const followUp = require('../src/services/bookingFollowUp.service');
+const { calculate } = require('../src/services/commission.service');
+const jobs = require('../src/services/bookingJobs.service');
 const quotes = require('../src/services/bookingQuote.service');
 const hours = require('../src/services/providerHours.service');
 const chat = require('../src/services/bookingChat.service');
+const location = require('../src/services/bookingLocation.service');
 const errorHandler = require('../src/middleware/errorHandler');
 
 const deps = (db, over = {}) => ({ prisma: db.prisma, now: () => NOW, bookingSettings: SETTINGS, ...over });
@@ -921,7 +941,7 @@ describe('Customer bookings and cancellation (in-memory Prisma)', () => {
   });
 
   test('lifecycle rules table: ACCEPT, REJECT, START, COMPLETE and the cancels (DISPUTED reserved)', () => {
-    assert.deepEqual(Object.keys(rules.TRANSITIONS).sort(), ['ACCEPT', 'ADMIN_CANCEL', 'ADMIN_COMPLETE', 'CANCEL', 'COMPLETE', 'PROVIDER_CANCEL', 'REJECT', 'START']);
+    assert.deepEqual(Object.keys(rules.TRANSITIONS).sort(), ['ACCEPT', 'ADMIN_CANCEL', 'ADMIN_COMPLETE', 'CANCEL', 'COMPLETE', 'PROVIDER_CANCEL', 'REJECT', 'START', 'SYSTEM_CANCEL']);
     const targets = Object.values(rules.TRANSITIONS).map((t) => t.to);
     assert.equal(targets.includes('IN_PROGRESS'), true);
     assert.deepEqual(rules.TRANSITIONS.COMPLETE.from, ['IN_PROGRESS']);
@@ -1146,6 +1166,57 @@ describe('Time slots, rescheduling, cash, reviews and complaints', () => {
     await rejectsWith(quotes.sendQuote({ userId: provider(1), bookingId: fixed.id, amount: '1.00' }, deps(db)), 409, 'NOT_QUOTE_BOOKING');
   });
 
+  test('jobs: an unanswered request is closed once its time has passed, by the system, both sides told', async () => {
+    const db = makeDb();
+    const open = (await book(db, at('2026-12-18T10:00:00+05:30'))).booking;
+    const later = (await book(db, { ...at('2026-12-19T10:00:00+05:30'), addressId: '3' }, B)).booking;
+    const jobDeps = (iso) => deps(db, { now: () => new Date(iso) });
+    assert.equal(await jobs.closeUnanswered(jobDeps('2026-12-18T09:59:00+05:30')), 0);
+    db.data.notifications.length = 0;
+    const both = await Promise.all([1, 2].map(() => jobs.closeUnanswered(jobDeps('2026-12-18T10:00:00+05:30'))));
+    assert.deepEqual(both.sort(), [0, 1], 'two servers at once: only one closes it');
+    const seen = await service.getForCustomer({ userId: A, bookingId: open.id }, deps(db));
+    assert.deepEqual([seen.status, seen.cancelledBy, seen.events.at(-1).actorRole], ['CANCELLED', 'SYSTEM', 'SYSTEM']);
+    assert.deepEqual(db.data.notifications.map((n) => [n.userId, n.notificationType]), [[A, 'BOOKING_UNANSWERED'], [provider(1), 'BOOKING_UNANSWERED']]);
+    assert.equal((await service.getForCustomer({ userId: B, bookingId: later.id }, deps(db))).status, 'REQUESTED');
+  });
+
+  test('jobs: one reminder in the hour before an accepted booking, a new one after it was moved', async () => {
+    const db = makeDb();
+    const b = (await book(db, at('2026-12-18T10:00:00+05:30'))).booking;
+    const accept = () => service.accept({ userId: provider(1), bookingId: b.id }, deps(db));
+    const remind = (iso) => jobs.remindUpcoming(deps(db, { now: () => new Date(iso) }));
+    assert.equal(await remind('2026-12-18T09:30:00+05:30'), 0, 'not accepted yet');
+    await accept();
+    assert.equal(await remind('2026-12-18T08:59:00+05:30'), 0, 'too early');
+    assert.deepEqual((await Promise.all([1, 2].map(() => remind('2026-12-18T09:05:00+05:30')))).sort(), [0, 1]);
+    assert.equal(await remind('2026-12-18T09:10:00+05:30'), 0, 'only once');
+    assert.equal(db.data.notifications.filter((n) => n.notificationType === 'BOOKING_REMINDER').length, 2);
+    const row = db.data.bookings.find((x) => Number(x.id) === b.id);
+    row.scheduledAt = new Date('2026-12-19T10:00:00+05:30');
+    assert.equal(await remind('2026-12-19T09:30:00+05:30'), 1, 'moved to another day');
+    row.scheduledAt = new Date('2026-12-20T10:00:00+05:30');
+    row.respondedAt = new Date('2026-12-20T09:40:00+05:30');
+    assert.equal(await remind('2026-12-20T09:45:00+05:30'), 0, 'accepted just now');
+    const seen = await service.getForCustomer({ userId: A, bookingId: b.id }, deps(db));
+    assert.equal(seen.events.some((e) => e.eventType === 'BOOKING_REMINDED'), false);
+  });
+
+  test('commission: taken from the rate in force when the cash is confirmed, hidden from the customer', async () => {
+    const db = makeDb();
+    const early = await finish(db, { n: 2 });
+    assert.equal((await followUp.markCashReceived(early.asProviderUser, deps(db))).booking.commission, null, 'no rate set');
+    db.data.commissionRule = { id: 1n, commissionPercent: '12.50' };
+    const b = await finish(db);
+    const { booking } = await followUp.markCashReceived(b.asProviderUser, deps(db));
+    assert.deepEqual(booking.commission, { percent: '12.50', amount: '62.50', netAmount: '437.50' });
+    db.data.commissionRule = { id: 2n, commissionPercent: '20.00' };
+    assert.deepEqual((await followUp.markCashReceived(b.asProviderUser, deps(db))).booking.commission, booking.commission, 'a new rate changes nothing');
+    assert.equal('commission' in (await service.getForCustomer(b.asCustomer, deps(db))), false);
+    assert.deepEqual(calculate('333.33', '7.25'), { grossAmount: '333.33', commissionAmount: '24.17', netAmount: '309.16' });
+    assert.deepEqual(calculate('0.10', '5'), { grossAmount: '0.10', commissionAmount: '0.01', netAmount: '0.09' });
+  });
+
   test('cash: pending after completion, recorded once, customer told', async () => {
     const db = makeDb();
     const b = await finish(db);
@@ -1298,6 +1369,80 @@ describe('Booking chat', () => {
 });
 
 // =================================================================================
+describe('Live location of the provider', () => {
+  const TIME = new Date(LATER).getTime();
+  const POS = { latitude: 22.58, longitude: 88.37 };
+  const setup = async () => {
+    const db = makeDb();
+    const { booking } = await book(db);
+    const pushes = [];
+    // minutes: relative to the booked time
+    const at = (minutes) => deps(db, { now: () => new Date(TIME + minutes * 60000), pushToUser: (m) => pushes.push(m.data.type) });
+    return { db, at, pushes, C: { userId: A, bookingId: booking.id }, P: { userId: provider(1), bookingId: booking.id } };
+  };
+
+  test('only for the accepted booking of this provider, close to its time', async () => {
+    const { db, at, C, P } = await setup();
+    await rejectsWith(location.share({ ...P, ...POS }, at(-30)), 409, 'LOCATION_NOT_ALLOWED');
+    await service.accept(P, deps(db));
+    for (const m of [-121, 241]) await rejectsWith(location.share({ ...P, ...POS }, at(m)), 409, 'LOCATION_NOT_ALLOWED');
+    await rejectsWith(location.share({ ...P, ...POS, userId: provider(2) }, at(-30)), 404, 'BOOKING_NOT_FOUND');
+    assert.equal(db.data.locations.length, 0);
+    await location.share({ ...P, ...POS }, at(-30));
+    await rejectsWith(location.getForCustomer({ ...C, userId: B }, at(-30)), 404, 'BOOKING_NOT_FOUND');
+    await rejectsWith(location.stop({ ...P, userId: provider(2) }, at(-30)), 404, 'BOOKING_NOT_FOUND');
+    assert.equal((await service.getForCustomer(C, at(-30))).canTrackProvider, true);
+    assert.equal((await service.getForProvider(P, at(-300))).canShareLocation, false);
+  });
+
+  test('customer sees the latest position; one row, one notification; old positions are hidden', async () => {
+    const { db, at, pushes, C, P } = await setup();
+    await service.accept(P, at(-1000));
+    pushes.length = 0;
+    assert.equal((await location.getForCustomer(C, at(-30))).location, null);
+    await Promise.all([location.share({ ...P, ...POS }, at(-30)), location.share({ ...P, ...POS }, at(-30))]);
+    await location.share({ ...P, latitude: 22.5726, longitude: 88.3639 }, at(-29));
+    assert.equal(db.data.locations.length, 1);
+    assert.deepEqual(pushes, ['BOOKING_ON_THE_WAY']);
+    const seen = (await location.getForCustomer(C, at(-29))).location;
+    assert.deepEqual([seen.latitude, seen.isLive, seen.distanceKm], [22.5726, true, 0]);
+    assert.equal((await location.getForCustomer(C, at(-25))).location.isLive, false);
+    assert.equal((await location.getForCustomer(C, at(-18))).location, null, 'older than 10 minutes');
+    await location.stop(P, at(-18));
+    assert.equal(db.data.locations.length, 0);
+    await location.share({ ...P, ...POS }, at(-17));
+    assert.deepEqual(pushes, ['BOOKING_ON_THE_WAY'], 'sharing again does not notify again');
+  });
+
+  test('the position is deleted when the work starts, on cancellation and when the booking moves', async () => {
+    const move = { scheduledAt: new Date(TIME + 24 * 3600 * 1000) };
+    for (const leave of [
+      ({ P, at }) => service.start(P, at(-70)),
+      ({ P, at }) => service.cancelByProvider({ ...P, reason: 'Ill' }, at(-70)),
+      ({ C, at }) => service.cancel(C, at(-70)),
+      ({ C, at }) => service.reschedule({ ...C, ...move }, at(-70)),
+    ]) {
+      const s = await setup();
+      await service.accept(s.P, s.at(-1000));
+      await location.share({ ...s.P, ...POS }, s.at(-75));
+      await leave(s);
+      assert.equal(s.db.data.locations.length, 0);
+      assert.deepEqual([(await location.getForCustomer(s.C, s.at(-70))).canTrack], [false]);
+    }
+  });
+
+  test('a cleanup failure never breaks the booking; validator refuses bad positions', async () => {
+    const { db, at, P } = await setup();
+    await service.accept(P, at(-1000));
+    db.prisma.serviceBookingLocation = undefined;
+    assert.equal((await service.start(P, at(-10))).status, 'IN_PROGRESS');
+    for (const bad of [{}, { latitude: 0, longitude: 0 }, { latitude: 91, longitude: 1 }, { latitude: '22.5', longitude: 88 }, { ...POS, bookingId: 2 }]) {
+      assert.equal(validators.locationBody.safeParse(bad).success, false);
+    }
+  });
+});
+
+// =================================================================================
 describe('HTTP routes (stubbed login, in-memory Prisma)', () => {
   const withServer = async (fn, { limiter } = {}) => {
     const app = express();
@@ -1361,6 +1506,9 @@ describe('HTTP routes (stubbed login, in-memory Prisma)', () => {
     ['POST', '/api/customer/bookings/1/reschedule', { scheduledAt: soon() }],
     ['POST', '/api/customer/bookings/1/review', { rating: 5 }],
     ['POST', '/api/customer/bookings/1/dispute', { reason: 'The leak is still there' }],
+    ['PUT', '/api/provider/bookings/1/location', { latitude: 22.58, longitude: 88.37 }],
+    ['DELETE', '/api/provider/bookings/1/location'],
+    ['GET', '/api/customer/bookings/1/provider-location'],
     ...['customer', 'provider'].flatMap((side) => [
       ['GET', `/api/${side}/bookings/1/messages`],
       ['POST', `/api/${side}/bookings/1/messages`, { body: 'Hello' }],
