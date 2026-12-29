@@ -55,11 +55,28 @@ const categoryListQuery = z.strictObject({
 
 const categoryIdParams = z.strictObject({ id: numericId });
 
+/**
+ * Icon keys the mobile app knows how to draw for a service category; the app maps each key
+ * to its own icon. Mirrored by admin-panel/src/constants/services.js.
+ */
+const SERVICE_CATEGORY_ICONS = [
+  'ac-repair', 'appliance-repair', 'electrician', 'plumber', 'carpenter', 'painter', 'cleaning', 'pest-control',
+  'beauty', 'cook', 'driver', 'gardening', 'laundry', 'tailor', 'moving', 'construction', 'mechanic',
+  'computer-repair', 'mobile-repair', 'cctv', 'water-purifier', 'tutor', 'healthcare', 'event', 'other',
+];
+
+const categoryIcon = z
+  .union([z.literal(''), z.enum(SERVICE_CATEGORY_ICONS, { error: `Choose one of the icons: ${SERVICE_CATEGORY_ICONS.join(', ')}` })])
+  .transform((v) => (v === '' ? null : v))
+  .nullable()
+  .optional();
+
 const createCategoryBody = z.strictObject({
   name: z.string({ error: 'Name is required' }).trim().min(2, 'Name must be at least 2 characters').max(120, 'Name is too long'),
   slug: categorySlug.optional(),
   parentId: numericId.nullable().optional(),
   description: z.string().trim().max(2000, 'Description is too long').nullable().optional(),
+  icon: categoryIcon,
   sortOrder: z.coerce.number().int().min(0).max(100000).default(0),
   isActive: z.boolean().default(true),
 });
@@ -70,6 +87,7 @@ const updateCategoryBody = z
     slug: categorySlug.optional(),
     parentId: numericId.nullable().optional(),
     description: z.string().trim().max(2000, 'Description is too long').nullable().optional(),
+    icon: categoryIcon,
     sortOrder: z.coerce.number().int().min(0).max(100000).optional(),
     isActive: z.boolean().optional(),
   })
@@ -217,6 +235,7 @@ const listingDecisionBody = z.strictObject({
 });
 
 module.exports = {
+  SERVICE_CATEGORY_ICONS,
   numericId,
   searchText,
   optionalPrice,

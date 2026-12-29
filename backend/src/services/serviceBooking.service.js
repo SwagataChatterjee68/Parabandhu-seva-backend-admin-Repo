@@ -389,6 +389,8 @@ const create = async ({ userId, publicId, data }, deps = {}) => {
 const listWhere = (owner, query) => {
   const where = { ...owner };
   if (query.status) where.status = query.status;
+  if (query.group) where.status = { in: rules.BOOKING_GROUPS[query.group] };
+  if (query.needsReview) Object.assign(where, { AND: [{ status: 'COMPLETED' }], events: { none: { eventType: rules.EVENT_TYPES.REVIEWED } } });
   if (query.scheduledFrom || query.scheduledTo) {
     where.scheduledAt = {};
     if (query.scheduledFrom) where.scheduledAt.gte = query.scheduledFrom;

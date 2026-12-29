@@ -14,6 +14,7 @@
 const { z } = require('./common');
 const { numericId, optionalPrice } = require('./adminService.validators');
 const { latitude, longitude, isNullIsland } = require('./geo');
+const { BOOKING_GROUPS } = require('../services/serviceBooking.rules');
 
 const BOOKING_STATUSES = ['REQUESTED', 'ACCEPTED', 'REJECTED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED', 'DISPUTED'];
 const MAX_PAGE_SIZE = 50;
@@ -50,8 +51,10 @@ const createBookingBody = z.strictObject({
 
 const dateFilter = (name) => z.iso.datetime({ offset: true, error: `${name} must be an ISO 8601 date-time with a time zone` }).transform((v) => new Date(v));
 
-const bookingListQuery = z
+const listQuery = (extra) => z
   .strictObject({
+    ...extra,
+    group: z.enum(Object.keys(BOOKING_GROUPS), { error: `group must be one of ${Object.keys(BOOKING_GROUPS).join(', ')}` }).optional(),
     status: z.enum(BOOKING_STATUSES, { error: `status must be one of ${BOOKING_STATUSES.join(', ')}` }).optional(),
     scheduledFrom: dateFilter('scheduledFrom').optional(),
     scheduledTo: dateFilter('scheduledTo').optional(),
@@ -62,7 +65,11 @@ const bookingListQuery = z
     if (q.scheduledFrom && q.scheduledTo && q.scheduledFrom > q.scheduledTo) {
       ctx.addIssue({ code: 'custom', path: ['scheduledTo'], message: 'scheduledTo must not be before scheduledFrom' });
     }
+    if (q.group && q.status) ctx.addIssue({ code: 'custom', path: ['group'], message: 'Send either group or status, not both' });
   });
+const bookingListQuery = listQuery({});
+// needsReview=true: completed bookings the customer has not rated yet.
+const customerBookingListQuery = listQuery({ needsReview: z.enum(['true'], { error: 'needsReview can only be true' }).transform(() => true).optional() });
 
 const bookingParams = z.strictObject({ bookingId: numericId });
 const emptyQuery = z.strictObject({});
@@ -157,6 +164,7 @@ module.exports = {
   MAX_PAGE_SIZE,
   createBookingBody,
   bookingListQuery,
+  customerBookingListQuery,
   bookingParams,
   emptyQuery,
   emptyBody,

@@ -131,6 +131,7 @@ const same = (a, b) => (a instanceof Date || b instanceof Date ? new Date(a).get
 const match = (row, where = {}) =>
   Object.entries(where).every(([k, cond]) => {
     if (k === 'OR') return cond.some((c) => match(row, c));
+    if (k === 'AND') return cond.every((c) => match(row, c));
     const v = row ? row[k] : undefined;
     if (isOp(cond)) {
       if (typeof v === 'bigint' && (('gt' in cond && !(v > cond.gt)) || ('lt' in cond && !(v < cond.lt)))) return false;
@@ -281,6 +282,8 @@ const makeDb = (over = {}) => {
     platformSetting: { findUnique: async () => null },
   };
 
+  // Bookings with their events, for the `events: { none }` filter.
+  const bookingMatch = (b, { events, ...where }) => match(b, where) && !(events && data.events.some((e) => e.bookingId === b.id && match(e, events.none)));
   const bookingApi = (journal) => ({
     findFirst: async ({ where }) => {
       await tick();
@@ -288,10 +291,10 @@ const makeDb = (over = {}) => {
       return r ? { ...r } : null;
     },
     findMany: async ({ where, orderBy, skip = 0, take = Infinity }) =>
-      sortRows(data.bookings.filter((b) => match(b, where)), orderBy)
+      sortRows(data.bookings.filter((b) => bookingMatch(b, where)), orderBy)
         .slice(skip, skip + take)
         .map((r) => ({ ...r })),
-    count: async ({ where }) => data.bookings.filter((b) => match(b, where)).length,
+    count: async ({ where }) => data.bookings.filter((b) => bookingMatch(b, where)).length,
     create: async ({ data: d }) => {
       if (!journal) throw new Error('booking created outside a transaction');
       if (createHook) await createHook(d);
@@ -321,7 +324,10 @@ const makeDb = (over = {}) => {
   const eventApi = (journal) => ({
     findFirst: async ({ where, orderBy }) => sortRows(data.events.filter((e) => match(e, where)), orderBy)[0] || null,
     findMany: async ({ where, orderBy }) =>
-      sortRows(data.events.filter((e) => match(e, where)), orderBy).map((e) => ({ ...e })),
+      sortRows(
+        data.events.map((e) => ({ ...e, booking: data.bookings.find((b) => b.id === e.bookingId) })).filter((e) => match(e, where)),
+        orderBy
+      ),
     create: async ({ data: d }) => {
       if (!journal) throw new Error('event written outside a transaction');
       const row = { id: nextEventId++, createdAt: new Date(NOW), ...d };
@@ -483,6 +489,11 @@ describe('Validators', () => {
     assert.equal(q({ status: 'PENDING' }).success, false, 'REQUESTED is the pending status');
     assert.equal(q({ scheduledFrom: '2026-12-20T00:00:00Z', scheduledTo: '2026-12-19T00:00:00Z' }).success, false);
     assert.equal(q({ customerId: '5' }).success, false);
+    assert.equal(q({ group: 'ongoing' }).success, true);
+    assert.equal(q({ group: 'open' }).success, false);
+    assert.equal(q({ group: 'ongoing', status: 'REQUESTED' }).success, false, 'one or the other');
+    assert.equal(q({ needsReview: 'true' }).success, false, 'customers only');
+    assert.equal(validators.customerBookingListQuery.parse({ needsReview: 'true' }).needsReview, true);
   });
 
   test('reasons are optional, trimmed, max 500; bookingId must be a positive integer', () => {
@@ -1263,6 +1274,34 @@ describe('Time slots, rescheduling, cash, reviews and complaints', () => {
     await rejectsWith(followUp.createReview({ userId: A, bookingId: open.id, rating: 5 }, deps(db)), 409, 'INVALID_BOOKING_TRANSITION');
   });
 
+  test('booking tabs, bookings still to rate, own reviews', async () => {
+    const db = makeDb();
+    const rated = await finish(db);
+    const unrated = await finish(db, { over: { scheduledAt: '2026-12-19T10:00:00+05:30' } });
+    const other = await finish(db, { user: B, over: { addressId: '3', scheduledAt: '2026-12-20T10:00:00+05:30' } });
+    const open = (await book(db, { providerPublicId: pub(2) })).booking;
+    await followUp.createReview({ ...rated.asCustomer, rating: 5, comment: 'Very good' }, deps(db));
+    await followUp.createReview({ ...other.asCustomer, rating: 2 }, deps(db));
+    const ids = async (query) => (await service.listForCustomer({ userId: A, query }, deps(db))).items.map((b) => b.id).sort();
+    const id = (x) => Number(x.asCustomer.bookingId);
+
+    assert.deepEqual(await ids({ group: 'ongoing' }), [open.id]);
+    assert.deepEqual(await ids({ group: 'completed' }), [id(rated), id(unrated)].sort());
+    assert.deepEqual(await ids({ group: 'cancelled' }), []);
+    assert.deepEqual(await ids({ needsReview: true }), [id(unrated)]);
+    await service.cancel({ userId: A, bookingId: open.id, reason: null }, deps(db));
+    await followUp.openDispute({ ...unrated.asCustomer, reason: 'The work was not finished properly' }, deps(db));
+    assert.deepEqual(await ids({ group: 'cancelled' }), [open.id]);
+    assert.deepEqual(await ids({ group: 'ongoing' }), [id(unrated)], 'an open complaint is still ongoing');
+    assert.deepEqual(await ids({ needsReview: true }), []);
+
+    const mine = await followUp.listOwnReviews({ userId: A }, deps(db));
+    assert.equal(mine.pagination.total, 1);
+    assert.deepEqual([mine.items[0].rating, mine.items[0].comment, mine.items[0].booking.id], [5, 'Very good', id(rated)]);
+    assert.deepEqual([mine.items[0].booking.service.name, mine.items[0].booking.provider.displayName], ['AC Repair', 'Provider 1']);
+    assert.deepEqual((await followUp.listOwnReviews({ userId: 999 }, deps(db))).items, []);
+  });
+
   test('complaint: within 72 hours, once; no review while it is open', async () => {
     const db = makeDb();
     const b = await finish(db);
@@ -1505,6 +1544,7 @@ describe('HTTP routes (stubbed login, in-memory Prisma)', () => {
     ['POST', '/api/customer/bookings/1/quote-decision', { quoteId: 1, decision: 'ACCEPT' }],
     ['POST', '/api/customer/bookings/1/reschedule', { scheduledAt: soon() }],
     ['POST', '/api/customer/bookings/1/review', { rating: 5 }],
+    ['GET', '/api/customer/reviews'],
     ['POST', '/api/customer/bookings/1/dispute', { reason: 'The leak is still there' }],
     ['PUT', '/api/provider/bookings/1/location', { latitude: 22.58, longitude: 88.37 }],
     ['DELETE', '/api/provider/bookings/1/location'],

@@ -3,6 +3,8 @@
 const config = require('../config/env');
 const { buildLocalJobsDocs } = require('./openapi.localJobs');
 const { buildAccountDocs } = require('./openapi.account');
+const { buildLocalServicesAppDocs } = require('./openapi.localServicesApp');
+const { SERVICE_CATEGORY_ICONS } = require('../validators/adminService.validators');
 const { JOB_CATEGORY_ICONS } = require('../validators/adminJob.validators');
 
 const errorRef = (description, example) => ({
@@ -385,6 +387,7 @@ const buildBaseSpec = () => ({
           name: { type: 'string', example: 'Home Cleaning' },
           slug: { type: 'string', example: 'home-cleaning' },
           description: { type: 'string', nullable: true, example: 'Residential cleaning services' },
+          icon: { type: 'string', enum: [...SERVICE_CATEGORY_ICONS, null], nullable: true, example: 'cleaning', description: 'Icon key the app draws; null = default icon' },
           sortOrder: { type: 'integer', example: 1 },
           isActive: { type: 'boolean', example: true },
         },
@@ -398,6 +401,7 @@ const buildBaseSpec = () => ({
           slug: { type: 'string', minLength: 2, maxLength: 140, example: 'home-cleaning' },
           parentId: { type: 'integer', nullable: true, example: null },
           description: { type: 'string', maxLength: 2000, nullable: true, example: 'Residential cleaning services' },
+          icon: { type: 'string', enum: [...SERVICE_CATEGORY_ICONS, null], nullable: true, example: 'cleaning', description: 'Icon key the app draws; null = default icon' },
           sortOrder: { type: 'integer', minimum: 0, maximum: 100000, default: 0, example: 1 },
           isActive: { type: 'boolean', default: true, example: true },
         },
@@ -411,6 +415,7 @@ const buildBaseSpec = () => ({
           slug: { type: 'string', minLength: 2, maxLength: 140 },
           parentId: { type: 'integer', nullable: true },
           description: { type: 'string', maxLength: 2000, nullable: true },
+          icon: { type: 'string', enum: [...SERVICE_CATEGORY_ICONS, null], nullable: true, example: 'cleaning', description: 'Icon key the app draws; null = default icon' },
           sortOrder: { type: 'integer', minimum: 0, maximum: 100000 },
           isActive: { type: 'boolean' },
         },
@@ -678,6 +683,8 @@ const buildBaseSpec = () => ({
           name: { type: 'string', example: 'AC Repair' },
           slug: { type: 'string', example: 'ac-repair' },
           description: { type: 'string', nullable: true },
+          icon: { type: 'string', nullable: true, example: 'ac-repair', description: 'Icon key the app draws; null = default icon' },
+          sortOrder: { type: 'integer', example: 1 },
           serviceCount: { type: 'integer', example: 1, description: 'ACTIVE, published services in this category' },
         },
       },
@@ -2800,7 +2807,7 @@ const buildBaseSpec = () => ({
         summary: 'Browse / search discoverable catalog services',
         security: [],
         parameters: [
-          { name: 'q', in: 'query', schema: { type: 'string', maxLength: 100 }, description: 'Matches name or description' },
+          { name: 'q', in: 'query', schema: { type: 'string', maxLength: 100 }, description: 'Matches service name, description or category name' },
           { name: 'categoryId', in: 'query', schema: { type: 'integer', minimum: 1 } },
           { name: 'page', in: 'query', schema: { type: 'integer', minimum: 1, default: 1 } },
           { name: 'pageSize', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 50, default: 20 } },
@@ -3395,6 +3402,8 @@ const buildBaseSpec = () => ({
         security: [{ AppBearerAuth: [] }],
         parameters: [
           activeRoleHeaderParam,
+          { name: 'group', in: 'query', schema: { type: 'string', enum: ['ongoing', 'completed', 'cancelled'] }, description: 'Tab of the booking list, instead of status. ongoing = REQUESTED, ACCEPTED, IN_PROGRESS, DISPUTED; cancelled = CANCELLED, REJECTED' },
+          { name: 'needsReview', in: 'query', schema: { type: 'string', enum: ['true'] }, description: 'Only completed bookings you have not rated yet' },
           { name: 'status', in: 'query', schema: { type: 'string', enum: ['REQUESTED', 'ACCEPTED', 'REJECTED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED', 'DISPUTED'] } },
           { name: 'scheduledFrom', in: 'query', schema: { type: 'string', format: 'date-time' }, description: 'scheduledAt >= this (with a time zone)' },
           { name: 'scheduledTo', in: 'query', schema: { type: 'string', format: 'date-time' } },
@@ -3458,6 +3467,7 @@ const buildBaseSpec = () => ({
         security: [{ AppBearerAuth: [] }],
         parameters: [
           activeRoleHeaderParam,
+          { name: 'group', in: 'query', schema: { type: 'string', enum: ['ongoing', 'completed', 'cancelled'] }, description: 'Tab of the booking list, instead of status. ongoing = REQUESTED, ACCEPTED, IN_PROGRESS, DISPUTED; cancelled = CANCELLED, REJECTED' },
           { name: 'status', in: 'query', schema: { type: 'string', enum: ['REQUESTED', 'ACCEPTED', 'REJECTED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED', 'DISPUTED'] }, description: 'REQUESTED = incoming requests' },
           { name: 'scheduledFrom', in: 'query', schema: { type: 'string', format: 'date-time' } },
           { name: 'scheduledTo', in: 'query', schema: { type: 'string', format: 'date-time' } },
@@ -4707,6 +4717,7 @@ const buildOpenApiSpec = () => {
   const account = buildAccountDocs({ errorRef, commonAuthErrors });
   spec.tags.push(...account.tags);
   Object.assign(spec.paths, account.paths);
+  Object.assign(spec.paths, buildLocalServicesAppDocs({ errorRef, commonAuthErrors, activeRoleHeaderParam }).paths);
   return spec;
 };
 

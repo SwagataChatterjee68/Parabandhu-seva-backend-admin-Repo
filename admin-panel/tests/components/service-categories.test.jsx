@@ -66,10 +66,11 @@ describe("Service Categories UI", () => {
     await user.click(screen.getByRole("button", { name: "New Category" }));
     const dialog = await screen.findByRole("dialog");
     await user.type(within(dialog).getByLabelText("Name *"), "Appliance Repair");
+    await user.selectOptions(within(dialog).getByLabelText("App icon"), "appliance-repair");
     await user.click(within(dialog).getByRole("button", { name: "Create category" }));
 
     await waitFor(() => expect(backend.calls.create).toHaveLength(1));
-    expect(backend.calls.create[0].name).toBe("Appliance Repair");
+    expect(backend.calls.create[0]).toMatchObject({ name: "Appliance Repair", icon: "appliance-repair" });
     expect(toasts.success).toHaveBeenCalledWith("Service category created.");
     await waitFor(() => {
       const table = screen.getByRole("table", { name: "Service Categories" });

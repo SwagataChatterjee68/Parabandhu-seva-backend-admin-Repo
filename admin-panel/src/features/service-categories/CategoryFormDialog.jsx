@@ -24,6 +24,7 @@ import {
   serviceCategoryKeys,
   updateServiceCategory,
 } from "@/lib/api/services";
+import { SERVICE_CATEGORY_ICONS } from "@/constants/services";
 import { categoryFormSchema, toCategoryPayload } from "./category-schema";
 
 const EMPTY_VALUES = {
@@ -31,6 +32,7 @@ const EMPTY_VALUES = {
   slug: "",
   parentId: "",
   description: "",
+  icon: "",
   sortOrder: 0,
   isActive: true,
 };
@@ -43,6 +45,7 @@ export function CategoryFormDialog({ open, onOpenChange, category = null }) {
   const slugId = useId();
   const parentSelectId = useId();
   const descId = useId();
+  const iconId = useId();
   const sortId = useId();
   const activeId = useId();
 
@@ -65,6 +68,7 @@ export function CategoryFormDialog({ open, onOpenChange, category = null }) {
         slug: category.slug ?? "",
         parentId: category.parentId !== null && category.parentId !== undefined ? String(category.parentId) : "",
         description: category.description ?? "",
+        icon: category.icon ?? "",
         sortOrder: category.sortOrder ?? 0,
         isActive: Boolean(category.isActive),
       });
@@ -205,6 +209,25 @@ export function CategoryFormDialog({ open, onOpenChange, category = null }) {
               {...register("description")}
             />
             {errors.description && <p className="text-xs text-destructive">{errors.description.message}</p>}
+          </div>
+
+          <div className="grid gap-1.5">
+            <Label htmlFor={iconId}>App icon</Label>
+            <select
+              id={iconId}
+              disabled={mutation.isPending}
+              className="h-9 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50 dark:bg-input/30 [&>option]:bg-popover"
+              {...register("icon")}
+            >
+              <option value="">No icon (app shows a default)</option>
+              {SERVICE_CATEGORY_ICONS.map((i) => (
+                <option key={i.value} value={i.value}>
+                  {i.label}
+                </option>
+              ))}
+            </select>
+            <p className="text-xs text-muted-foreground">Used in the app for this category and its services.</p>
+            {errors.icon && <p className="text-xs text-destructive">{errors.icon.message}</p>}
           </div>
 
           <label htmlFor={activeId} className="flex items-center gap-2 text-sm font-medium text-foreground">

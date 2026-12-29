@@ -139,6 +139,11 @@ const listProviderReviews = async (req, res) => {
   res.json({ success: true, message: 'Provider reviews', data });
 };
 
+const listOwnReviews = async (req, res) => {
+  const data = await followUp.listOwnReviews({ userId: req.auth.userId, ...req.validated.query });
+  res.json({ success: true, message: 'Your reviews', data });
+};
+
 const getWorkingHours = async (req, res) => {
   res.json({ success: true, message: 'Working hours', data: await providerHours.getOwn({ userId: req.auth.userId }) });
 };
@@ -196,6 +201,7 @@ module.exports = {
   markCashReceived,
   getCashSummary,
   listProviderReviews,
+  listOwnReviews,
   createBooking,
   listCustomerBookings,
   getCustomerBooking,

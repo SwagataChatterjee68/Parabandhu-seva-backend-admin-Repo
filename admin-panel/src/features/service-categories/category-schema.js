@@ -30,6 +30,7 @@ export const categoryFormSchema = z.object({
     .max(2000, "Description must be at most 2000 characters")
     .optional()
     .transform((v) => (v && v.length > 0 ? v : null)),
+  icon: z.string().optional(),
   sortOrder: z.coerce
     .number({ invalid_type_error: "Sort order must be a number" })
     .int("Sort order must be a whole number")
@@ -44,6 +45,7 @@ export function toCategoryPayload(values) {
     name: values.name,
     parentId: values.parentId ?? null,
     description: values.description ?? null,
+    icon: values.icon || null,
     sortOrder: values.sortOrder ?? 0,
     isActive: Boolean(values.isActive),
   };

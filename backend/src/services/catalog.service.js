@@ -34,7 +34,7 @@ const PUBLIC_SERVICE_SELECT = {
   pricingType: true,
   status: true,
   isPublished: true,
-  category: { select: { id: true, name: true, slug: true } },
+  category: { select: { id: true, name: true, slug: true, icon: true } },
 };
 
 const toPublicServiceDto = (row) => ({
@@ -51,7 +51,7 @@ const toPublicServiceDto = (row) => ({
   pricingType: row.pricingType ?? null,
   status: row.status ?? 'ACTIVE',
   isPublished: row.isPublished === undefined ? true : Boolean(row.isPublished),
-  category: row.category ? { id: Number(row.category.id), name: row.category.name, slug: row.category.slug } : null,
+  category: row.category ? { id: Number(row.category.id), name: row.category.name, slug: row.category.slug, icon: row.category.icon ?? null } : null,
 });
 
 const listCategories = async (deps = {}) => {
@@ -64,6 +64,7 @@ const listCategories = async (deps = {}) => {
       name: true,
       slug: true,
       description: true,
+      icon: true,
       sortOrder: true,
       _count: { select: { serviceCatalogs: { where: { status: 'ACTIVE', isPublished: true } } } },
     },
@@ -77,6 +78,8 @@ const listCategories = async (deps = {}) => {
       name: c.name,
       slug: c.slug,
       description: c.description ?? null,
+      icon: c.icon ?? null,
+      sortOrder: c.sortOrder,
       serviceCount: c._count ? c._count.serviceCatalogs : 0,
     })),
   };
@@ -86,7 +89,7 @@ const listServices = async ({ q, categoryId, page = 1, pageSize = 20 }, deps = {
   const prisma = deps.prisma || getPrisma();
   const where = { ...DISCOVERABLE_SERVICE_WHERE };
   if (categoryId !== undefined) where.categoryId = BigInt(categoryId);
-  if (q) where.OR = [{ name: { contains: q } }, { description: { contains: q } }];
+  if (q) where.OR = [{ name: { contains: q } }, { description: { contains: q } }, { category: { name: { contains: q } } }];
 
   const [rows, total] = await Promise.all([
     prisma.serviceCatalog.findMany({
@@ -115,4 +118,4 @@ const getService = async (publicId, deps = {}) => {
   return toPublicServiceDto(row);
 };
 
-module.exports = { DISCOVERABLE_SERVICE_WHERE, listCategories, listServices, getService, findDiscoverableService, toPublicServiceDto };
+module.exports = { DISCOVERABLE_SERVICE_WHERE, PUBLIC_SERVICE_SELECT, listCategories, listServices, getService, findDiscoverableService, toPublicServiceDto };

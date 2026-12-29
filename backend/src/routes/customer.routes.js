@@ -24,7 +24,7 @@ router.patch('/addresses/:addressId/default', validate({ params: addressParams, 
 router.delete('/addresses/:addressId', validate({ params: addressParams }), controller.deleteAddress);
 
 // Phase 6.8: the customer's own service bookings (create: POST /api/services/:publicId/bookings).
-router.get('/bookings', validate({ query: bookingValidators.bookingListQuery }), bookingController.listCustomerBookings);
+router.get('/bookings', validate({ query: bookingValidators.customerBookingListQuery }), bookingController.listCustomerBookings);
 router.get(
   '/bookings/:bookingId',
   validate({ params: bookingValidators.bookingParams, query: bookingValidators.emptyQuery }),
@@ -35,6 +35,8 @@ router.post(
   validate({ params: bookingValidators.bookingParams, body: bookingValidators.cancelBookingBody }),
   bookingController.cancelBooking
 );
+// Ratings & Reviews tab: what the customer wrote (still to rate: /bookings?needsReview=true).
+router.get('/reviews', validate({ query: bookingValidators.providerReviewsQuery }), bookingController.listOwnReviews);
 const bookingId = { params: bookingValidators.bookingParams };
 router.post('/bookings/:bookingId/reschedule', validate({ ...bookingId, body: bookingValidators.rescheduleBookingBody }), bookingController.rescheduleBooking);
 router.post('/bookings/:bookingId/quote-decision', validate({ ...bookingId, body: bookingValidators.quoteDecisionBody }), bookingController.decideQuote);

@@ -126,6 +126,13 @@ const PAYABLE_STATUSES = ['COMPLETED', 'DISPUTED'];
 const CASH_PAYMENT = Object.freeze({ purpose: 'SERVICE_BOOKING', gateway: 'CASH' }); // + referenceId = booking id
 const DISPUTE_WINDOW_HOURS = 72;
 
+// The tabs of "My Bookings". A booking with an open complaint is not settled yet: ongoing.
+const BOOKING_GROUPS = {
+  ongoing: ['REQUESTED', 'ACCEPTED', 'IN_PROGRESS', 'DISPUTED'],
+  completed: ['COMPLETED'],
+  cancelled: ['CANCELLED', 'REJECTED'],
+};
+
 const hasEvent = (events, type) => events.some((e) => e.eventType === type);
 const canReview = (booking, events) => booking.status === 'COMPLETED' && !hasEvent(events, EVENT_TYPES.REVIEWED);
 const canDispute = (booking, events, now) => {
@@ -264,6 +271,19 @@ const commissionView = (payment) =>
     : null;
 
 const reviewView = (r) => (r ? { rating: r.rating, comment: r.comment ?? null, createdAt: iso(r.createdAt) } : null);
+
+// The booking shown next to a customer's own review.
+const reviewedBookingView = (row) => {
+  if (!row) return null;
+  const service = parseJson(row.serviceSnapshot);
+  return {
+    id: Number(row.id),
+    bookingCode: row.bookingCode,
+    scheduledAt: iso(row.scheduledAt),
+    service: serviceView(service),
+    provider: service?.provider ? { publicId: service.provider.publicId, displayName: service.provider.displayName } : null,
+  };
+};
 
 // The latest quote of a QUOTE booking (null before the first one).
 const quoteView = (q) => (q ? { id: Number(q.id), amount: money(q.amount), details: q.details ?? null, status: q.status, createdAt: iso(q.createdAt) } : null);
@@ -435,6 +455,8 @@ module.exports = {
   paymentView,
   commissionView,
   reviewView,
+  reviewedBookingView,
+  BOOKING_GROUPS,
   resolveBookingSettings,
   loadBookingSettings,
   clearBookingSettingsCache,

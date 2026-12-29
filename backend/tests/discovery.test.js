@@ -449,9 +449,9 @@ describe('Public catalog service (mocked Prisma)', () => {
   };
 
   test('listCategories: only active SERVICE categories, published-service counts', async () => {
-    const prisma = makePrisma({ categories: [{ id: 2n, parentId: null, name: 'AC Repair', slug: 'ac-repair', description: null, sortOrder: 0, _count: { serviceCatalogs: 1 } }] });
+    const prisma = makePrisma({ categories: [{ id: 2n, parentId: null, name: 'AC Repair', slug: 'ac-repair', description: null, icon: 'ac-repair', sortOrder: 0, _count: { serviceCatalogs: 1 } }] });
     const out = await catalogService.listCategories({ prisma });
-    assert.deepEqual(out.items, [{ id: 2, parentId: null, name: 'AC Repair', slug: 'ac-repair', description: null, serviceCount: 1 }]);
+    assert.deepEqual(out.items, [{ id: 2, parentId: null, name: 'AC Repair', slug: 'ac-repair', description: null, icon: 'ac-repair', sortOrder: 0, serviceCount: 1 }]);
     const args = prisma.calls.categories[0];
     assert.deepEqual(args.where, { categoryType: 'SERVICE', isActive: true });
     assert.deepEqual(args.select._count.select.serviceCatalogs.where, { status: 'ACTIVE', isPublished: true });
@@ -465,7 +465,7 @@ describe('Public catalog service (mocked Prisma)', () => {
     assert.equal(args.where.isPublished, true);
     assert.deepEqual(args.where.category, { isActive: true, categoryType: 'SERVICE' });
     assert.equal(args.where.categoryId, 2n);
-    assert.equal(args.where.OR.length, 2);
+    assert.deepEqual(args.where.OR.at(-1), { category: { name: { contains: 'ac' } } });
     assert.equal(args.skip, 5);
     assert.equal(args.take, 5);
     assert.equal(args.select.price, undefined);
@@ -1042,7 +1042,7 @@ describe('Provider discovery (mocked Prisma)', () => {
     assert.deepEqual(Object.keys(item.provider).sort(), ['avatarUrl', 'displayName', 'experienceYears', 'headline', 'publicId', 'rating']);
     assert.equal(item.listing.summary.length, 300);
     assert.deepEqual(item.provider.rating, { average: 4.5, count: 4 });
-    assert.deepEqual(out.service.category, { id: 2, name: 'AC Repair', slug: 'ac-repair' });
+    assert.deepEqual(out.service.category, { id: 2, name: 'AC Repair', slug: 'ac-repair', icon: null });
     // A listing that disappeared between the two queries is simply dropped.
     const gone = await run(makePrisma({ candidates: [{ id: 1n, km: 2 }, { id: 2n, km: 3, detail: null }] }), at);
     assert.deepEqual(gone.items.map((i) => i.provider.displayName), ['Provider 1']);

@@ -14399,6 +14399,284 @@
           ]
         }
       ]
+    },
+    {
+      "name": "31 - Local Services screens",
+      "description": "Set the ids in the environment first. Same details as /api-docs.",
+      "item": [
+        {
+          "name": "Popular services for the Local Services home screen (no login)",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/services/popular",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "services",
+                "popular"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "8",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "The services chosen in the Admin panel, in that order (`source: SELECTED`). Nothing chosen: the most booked services first, then the others by name (`source: AUTOMATIC`). Items are the same as in `GET /api/services`. \"See all\" is `GET /api/services`."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"No server error\", function () {",
+                  "  pm.expect(pm.response.code).to.be.below(500);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Text of the Trust page (no login)",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/services/trust",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "services",
+                "trust"
+              ]
+            },
+            "description": "`content` is the full plain text; `sections` is the same text split at its `## ` headings. The first section may have `heading: null`."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"No server error\", function () {",
+                  "  pm.expect(pm.response.code).to.be.below(500);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Support contacts and common questions for the Help page (no login)",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/services/help",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "services",
+                "help"
+              ]
+            },
+            "description": "Every contact can be null: show only the ones that are set. `whatsappUrl` opens the chat directly."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"No server error\", function () {",
+                  "  pm.expect(pm.response.code).to.be.below(500);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Reviews you wrote, newest first (Ratings & Reviews tab)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{app_access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/customer/reviews",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "customer",
+                "reviews"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1",
+                  "disabled": true
+                },
+                {
+                  "key": "pageSize",
+                  "value": "20",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "Bookings still waiting for a rating: `GET /api/customer/bookings?needsReview=true`. Rate one with `POST /api/customer/bookings/{bookingId}/review`."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"No server error\", function () {",
+                  "  pm.expect(pm.response.code).to.be.below(500);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Popular services, Trust page and Help page of the app (requires services.approve)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{admin_access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/admin/settings/local-services-app",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "settings",
+                "local-services-app"
+              ]
+            },
+            "description": "Popular services, Trust page and Help page of the app (requires services.approve)"
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"No server error\", function () {",
+                  "  pm.expect(pm.response.code).to.be.below(500);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Save them; live in the app immediately (Super Admin)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{admin_access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/admin/settings/local-services-app",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "settings",
+                "local-services-app"
+              ]
+            },
+            "description": "Save them; live in the app immediately (Super Admin)",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"popularServiceIds\": [\n    \"text\"\n  ],\n  \"trust\": {\n    \"title\": \"Why trust us\",\n    \"content\": \"We check every provider.\\n\\n## Verified providers\\nOur team approves each provider.\"\n  },\n  \"help\": {\n    \"phone\": \"+91 98765 43210\",\n    \"whatsapp\": \"+919876543210\",\n    \"email\": \"support@example.com\",\n    \"hours\": \"Every day, 9 AM - 8 PM\",\n    \"faqs\": [\n      {\n        \"question\": \"How do I cancel a booking?\",\n        \"answer\": \"Open My Bookings, choose the booking and tap Cancel.\"\n      }\n    ]\n  },\n  \"expectedVersion\": \"text\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"No server error\", function () {",
+                  "  pm.expect(pm.response.code).to.be.below(500);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
     }
   ]
 }

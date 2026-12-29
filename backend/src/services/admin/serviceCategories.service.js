@@ -26,6 +26,7 @@ const toCategoryDto = (row) => ({
   name: row.name,
   slug: row.slug,
   description: row.description ?? null,
+  icon: row.icon ?? null,
   sortOrder: row.sortOrder,
   isActive: Boolean(row.isActive),
 });
@@ -116,6 +117,7 @@ const create = async ({ admin, data, req }, deps = {}) => {
         name: data.name,
         slug,
         description: data.description ?? null,
+        icon: data.icon ?? null,
         sortOrder: data.sortOrder ?? 0,
         isActive: data.isActive ?? true,
       },
@@ -159,6 +161,7 @@ const update = async ({ admin, id, data, req }, deps = {}) => {
   if (data.slug !== undefined) updateData.slug = data.slug;
   if (data.parentId !== undefined) updateData.parentId = data.parentId === null ? null : BigInt(data.parentId);
   if (data.description !== undefined) updateData.description = data.description;
+  if (data.icon !== undefined) updateData.icon = data.icon;
   if (data.sortOrder !== undefined) updateData.sortOrder = data.sortOrder;
   if (data.isActive !== undefined) updateData.isActive = data.isActive;
 

@@ -11,10 +11,16 @@ const { catalogCategoriesQuery, catalogListQuery, catalogServiceParams, discover
 const bookingController = require('../controllers/serviceBooking.controller');
 const { createBookingBody } = require('../validators/serviceBooking.validators');
 
+const localServicesApp = require('../controllers/localServicesApp.controller');
+const { popularQuery } = require('../validators/localServicesApp.validators');
+
 const router = express.Router();
 
-// Literal path first, so "categories" is never read as a :publicId.
+// Literal paths first, so "categories" is never read as a :publicId.
 router.get('/categories', validate({ query: catalogCategoriesQuery }), controller.listCategories);
+router.get('/popular', validate({ query: popularQuery }), localServicesApp.getPopular);
+router.get('/trust', localServicesApp.getTrust);
+router.get('/help', localServicesApp.getHelp);
 router.get('/', validate({ query: catalogListQuery }), controller.listServices);
 router.get('/:publicId', validate({ params: catalogServiceParams }), controller.getService);
 router.get(

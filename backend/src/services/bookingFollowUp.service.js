@@ -171,6 +171,28 @@ const listProviderReviews = async ({ publicId, page = 1, pageSize = 20 }, deps =
   };
 };
 
+// The customer's own reviews with the booking each one belongs to, newest first. The link
+// is the BOOKING_REVIEWED event; a review that was removed is left out.
+const listOwnReviews = async ({ userId, page = 1, pageSize = 20 }, deps = {}) => {
+  const prisma = deps.prisma || getPrisma();
+  const where = { reviewerUserId: BigInt(userId), serviceId: { not: null } };
+  const [reviews, total] = await Promise.all([
+    prisma.review.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], skip: (page - 1) * pageSize, take: pageSize }),
+    prisma.review.count({ where }),
+  ]);
+  const events = reviews.length
+    ? await prisma.serviceBookingEvent.findMany({
+        where: { eventType: EVENT_TYPES.REVIEWED, booking: { customerId: BigInt(userId) } },
+        select: { metadata: true, booking: { select: { id: true, bookingCode: true, scheduledAt: true, serviceSnapshot: true } } },
+      })
+    : [];
+  const bookings = new Map(events.map((e) => [rules.parseJson(e.metadata)?.reviewId, e.booking]));
+  return {
+    items: reviews.map((r) => ({ id: Number(r.id), ...rules.reviewView(r), booking: rules.reviewedBookingView(bookings.get(Number(r.id))) })),
+    pagination: { page, pageSize, total },
+  };
+};
+
 // ---- Complaint --------------------------------------------------------------------
 const openDispute = async ({ userId, bookingId, reason }, deps = {}) => {
   const prisma = deps.prisma || getPrisma();
@@ -209,4 +231,4 @@ const openDispute = async ({ userId, bookingId, reason }, deps = {}) => {
   return customerDetail(prisma, row, { now, settings: await rules.loadBookingSettings({ ...deps, prisma }) });
 };
 
-module.exports = { markCashReceived, cashSummary, createReview, listProviderReviews, openDispute, refreshProviderRating };
+module.exports = { markCashReceived, cashSummary, createReview, listProviderReviews, listOwnReviews, openDispute, refreshProviderRating };

@@ -49,10 +49,12 @@ import {
   Landmark,
   Inbox,
   FileText,
+  Smartphone,
 } from "lucide-react";
 import { PERMISSIONS as P } from "./permissions";
 import { PAGE_HREF as PROVIDERS_HREF, PAGE_TITLE as PROVIDERS_TITLE } from "@/features/service-providers/provider-list";
 import { PAGE_HREF as COMMISSION_HREF, PAGE_TITLE as COMMISSION_TITLE } from "@/features/commissions/page-text";
+import { PAGE_HREF as LOCAL_APP_HREF, PAGE_TITLE as LOCAL_APP_TITLE } from "@/features/local-services-app/page-text";
 import { PAGE_HREF as SEARCH_CONFIG_HREF, PAGE_TITLE as SEARCH_CONFIG_TITLE } from "@/features/discovery-settings/page-text";
 import { PAGE_HREF as BOOKINGS_HREF, PAGE_TITLE as BOOKINGS_TITLE } from "@/features/service-bookings/booking-format";
 import { PAGE_HREF as BOOKING_SETTINGS_HREF, PAGE_TITLE as BOOKING_SETTINGS_TITLE } from "@/features/service-booking-settings/page-text";
@@ -117,6 +119,7 @@ export const NAV_GROUPS = [
       { key: "service-bookings", label: BOOKINGS_TITLE, href: BOOKINGS_HREF, icon: CalendarCheck, permissions: [P.SERVICES_APPROVE], available: true },
       { key: "service-booking-settings", label: BOOKING_SETTINGS_TITLE, href: BOOKING_SETTINGS_HREF, icon: CalendarClock, permissions: [P.SERVICES_APPROVE], available: true },
       { key: "provider-coverage-settings", label: COVERAGE_SETTINGS_TITLE, href: COVERAGE_SETTINGS_HREF, icon: MapPinned, permissions: [P.SERVICES_APPROVE], available: true },
+      { key: "local-services-app", label: LOCAL_APP_TITLE, href: LOCAL_APP_HREF, icon: Smartphone, permissions: [P.SERVICES_APPROVE], available: true },
       { key: "providers", label: PROVIDERS_TITLE, href: PROVIDERS_HREF, icon: Wrench, permissions: [P.PROVIDERS_MANAGE, P.ROLES_REVIEW], available: true },
       { key: "provider-approvals", label: "Provider Approvals", href: `${PROVIDERS_HREF}?status=PENDING`, icon: ListChecks, permissions: [P.PROVIDERS_MANAGE, P.ROLES_REVIEW], available: true },
       { key: "service-listings", label: "Service Listings", href: "/dashboard/service-listings", icon: FileCheck2, permissions: [P.SERVICES_APPROVE], available: true },

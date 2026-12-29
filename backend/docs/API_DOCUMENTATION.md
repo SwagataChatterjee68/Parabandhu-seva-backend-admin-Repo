@@ -177,6 +177,9 @@ Only services that are `ACTIVE`, published, and in an active `SERVICE` category 
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `GET` | `/api/services/categories` | Active SERVICE categories with `serviceCount` |
+| `GET` | `/api/services/popular` | Popular services chosen in the Admin panel, else the most booked (`limit`) |
+| `GET` | `/api/services/trust` | Text of the app's Trust page |
+| `GET` | `/api/services/help` | Support contacts and common questions |
 | `GET` | `/api/services` | Browse/search (`q`, `categoryId`, `page`, `pageSize`) |
 | `GET` | `/api/services/:publicId` | One discoverable service |
 
@@ -382,6 +385,8 @@ Body (the defaults): `{ "initialRadiusKm": 30, "radiusStepKm": 10, "maxRadiusKm"
 | `GET` | `/api/admin/service-providers` | Admin + `providers.manage` or `roles.review` | Providers with rating, booking counts, complaints; amounts only with `payments.view` |
 | `GET` | `/api/admin/settings/commission` | Admin + `commissions.manage` | Commission percentage of Local Service bookings, last changes, `version` |
 | `PUT` | `/api/admin/settings/commission` | Admin + `commissions.manage` | Change it (`{ "commissionPercent": 0-50, "expectedVersion" }`, audited as `COMMISSION_UPDATED`); used for cash confirmed from then on |
+| `GET` | `/api/admin/settings/local-services-app` | Admin + `services.approve` | Popular services, Trust page and Help page of the app, `version` |
+| `PUT` | `/api/admin/settings/local-services-app` | Super Admin | Save them (`popularServiceIds`, `trust`, `help`, `expectedVersion`; `null` = not published; audited as `LOCAL_SERVICES_APP_UPDATED`) |
 
 - **List query:** `page`, `pageSize` (1–50, default 20), `search` (booking code, customer name, provider name / display name), `status` (`REQUESTED` = "Pending", `ACCEPTED`, `REJECTED`, `IN_PROGRESS`, `COMPLETED`, `CANCELLED`, `DISPUTED`), `servicePublicId` (catalog service), `fromDate` / `toDate` (scheduled date; `YYYY-MM-DD` covers that whole day in India time, `toDate` inclusive), `sortBy` (`createdAt` | `scheduledAt`), `sortOrder` (`asc` | `desc`). Unknown parameters → `400`.
 - **Support actions:** `reason` is required (5–500 characters) and is shown to the customer and the provider. Each action writes an event (actor role `ADMIN`) and an audit entry (`SERVICE_BOOKING_CANCELLED`, `SERVICE_BOOKING_COMPLETED`, `SERVICE_BOOKING_AMOUNT_CORRECTED`, `SERVICE_BOOKING_DISPUTE_RESOLVED`, `SERVICE_BOOKING_REVIEW_REMOVED`), notifies both sides (except a review removal), and answers with the updated detail. Wrong status → `409 INVALID_BOOKING_TRANSITION`; changed by someone else at the same moment → `409 BOOKING_STATUS_CHANGED`. No admin endpoint accepts, rejects or re-assigns a booking; snapshots are never rewritten.

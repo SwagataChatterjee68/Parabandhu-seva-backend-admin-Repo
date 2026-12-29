@@ -5,6 +5,8 @@ const controller = require('../controllers/admin.controller');
 const serviceController = require('../controllers/adminService.controller');
 const settingsController = require('../controllers/adminSettings.controller');
 const privacyPolicyController = require('../controllers/privacyPolicy.controller');
+const localServicesAppController = require('../controllers/localServicesApp.controller');
+const { localServicesAppBody } = require('../validators/localServicesApp.validators');
 const { privacyPolicyBody } = require('../validators/privacyPolicy.validators');
 const { discoverySettingsSchema } = require('../services/discovery/settings');
 const { emptyQuery, emptyBody } = require('../validators/provider.validators');
@@ -226,6 +228,10 @@ router.put('/settings/discovery', requireSuperAdmin, validate({ body: discoveryS
 // Privacy policy shown in the app: any signed-in admin can read it, Super Admin saves.
 router.get('/settings/privacy-policy', validate({ query: emptyQuery }), privacyPolicyController.getForAdmin);
 router.put('/settings/privacy-policy', requireSuperAdmin, validate({ body: privacyPolicyBody }), privacyPolicyController.update);
+
+// Popular services, Trust page and Help page of the app's Local Services section.
+router.get('/settings/local-services-app', requirePermission('services.approve'), validate({ query: emptyQuery }), localServicesAppController.getForAdmin);
+router.put('/settings/local-services-app', requireSuperAdmin, validate({ body: localServicesAppBody }), localServicesAppController.update);
 
 // Service bookings (Phase 6.8A) with support actions (cancel, complete, correct the amount).
 // Same access model as the rest of Service Management: services.approve to read and act,

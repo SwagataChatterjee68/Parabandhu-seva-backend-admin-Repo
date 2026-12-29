@@ -28,6 +28,7 @@ Standard error envelope: `{ "success": false, "message": "...", "code": "MACHINE
         "name": "Home Cleaning",
         "slug": "home-cleaning",
         "description": "Residential cleaning",
+        "icon": "cleaning",
         "sortOrder": 1,
         "serviceCount": 4
       }
@@ -35,6 +36,7 @@ Standard error envelope: `{ "success": false, "message": "...", "code": "MACHINE
   }
 }
 ```
+- **`icon`** (also in `category.icon` of every service): a key the app maps to its own icon, or `null` for the default. Keys: `ac-repair, appliance-repair, electrician, plumber, carpenter, painter, cleaning, pest-control, beauty, cook, driver, gardening, laundry, tailor, moving, construction, mechanic, computer-repair, mobile-repair, cctv, water-purifier, tutor, healthcare, event, other`. Show the default for a key you do not know.
 - **Rules:** Only `categoryType = SERVICE` and `isActive = true` categories are returned; `serviceCount` counts only `ACTIVE` + `isPublished = true` catalog services.
 
 ---
@@ -43,7 +45,7 @@ Standard error envelope: `{ "success": false, "message": "...", "code": "MACHINE
 - **Method & Path:** `GET /api/services`
 - **Auth / Role:** Public; general `/api` rate limit
 - **Query Params:**
-  - `q` (optional string, max 100) — search by name/description
+  - `q` (optional string, max 100) — search by service name, description or category name
   - `categoryId` (optional positive int)
   - `page` (int ≥ 1, default `1`), `pageSize` (int `1..50`, default `20`)
 - **Success `200`:**
@@ -59,7 +61,7 @@ Standard error envelope: `{ "success": false, "message": "...", "code": "MACHINE
         "slug": "ac-repair-servicing",
         "description": "Split and window AC servicing",
         "imageUrl": "https://example.com/ac.jpg",
-        "category": { "id": 2, "name": "AC Repair", "slug": "ac-repair" }
+        "category": { "id": 2, "name": "AC Repair", "slug": "ac-repair", "icon": "ac-repair" }
       }
     ],
     "pagination": { "page": 1, "pageSize": 20, "total": 1 }
@@ -67,6 +69,21 @@ Standard error envelope: `{ "success": false, "message": "...", "code": "MACHINE
 }
 ```
 - **Rules:** Never returns admin catalog default price or provider listings.
+
+---
+
+### 2a. Local Services Screens: Popular, Trust, Help
+Popular, Trust and Help are public (no token) and edited in the Admin panel (Service Management → App: Popular, Trust & Help).
+| Screen | API | Notes |
+| --- | --- | --- |
+| Popular services | `GET /api/services/popular?limit=8` | `{ source, items }`; items as in the Service Catalog List, already in display order. `limit` 1..20 |
+| See all / search | `GET /api/services?q=` | Voice search: turn speech into text in the app, send it as `q` |
+| Trust | `GET /api/services/trust` | `{ title, content, sections: [{ heading, body }], updatedAt }`. `404 TRUST_NOT_PUBLISHED`: keep "available soon" |
+| Help | `GET /api/services/help` | `{ phone, whatsapp, whatsappUrl, email, hours, faqs: [{ question, answer }], updatedAt }`; each contact can be `null` (hide it). `404 HELP_NOT_PUBLISHED`: keep "available soon" |
+| My Bookings tabs | `GET /api/customer/bookings?group=ongoing` (`completed`, `cancelled`) | Login. A booking with an open complaint is in `ongoing`, a rejected one in `cancelled` |
+| Ratings & Reviews: to rate | `GET /api/customer/bookings?needsReview=true` | Login. Rate with `POST /api/customer/bookings/:bookingId/review` |
+| Ratings & Reviews: given | `GET /api/customer/reviews` | Login. `{ items: [{ id, rating, comment, createdAt, booking: { id, bookingCode, scheduledAt, service, provider } }], pagination }` |
+| Bell | `GET /api/notifications` | Login. `unreadCount` for the badge |
 
 ---
 
@@ -204,7 +221,7 @@ All require `Authorization: Bearer <appAccessToken>` and `CUSTOMER` role (if `X-
 ### 7. Customer Booking List, Details & Cancellation
 All require `Authorization: Bearer <appAccessToken>` and `CUSTOMER` role.
 - `GET /api/customer/bookings`
-  - Query: `status?` (`REQUESTED|ACCEPTED|REJECTED|IN_PROGRESS|COMPLETED|CANCELLED|DISPUTED`), `scheduledFrom?` (ISO datetime with offset), `scheduledTo?`, `page` (`1..100000`), `pageSize` (`1..50`)
+  - Query: `group?` (`ongoing|completed|cancelled`, instead of `status`), `needsReview?` (`true`), `status?` (`REQUESTED|ACCEPTED|REJECTED|IN_PROGRESS|COMPLETED|CANCELLED|DISPUTED`), `scheduledFrom?` (ISO datetime with offset), `scheduledTo?`, `page` (`1..100000`), `pageSize` (`1..50`)
   - `200 { items, pagination }`
 - `GET /api/customer/bookings/:bookingId`
   - `200 { booking }` (`404 BOOKING_NOT_FOUND` if not owned by caller)
