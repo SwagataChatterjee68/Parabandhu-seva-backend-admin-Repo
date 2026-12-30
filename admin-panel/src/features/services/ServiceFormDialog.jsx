@@ -1,11 +1,12 @@
 "use client";
 
 import { useEffect, useId, useState } from "react";
-import { useFieldArray, useForm, useWatch } from "react-hook-form";
+import { Controller, useFieldArray, useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { ArrowDown, ArrowUp, ImageOff, Loader2, Plus, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Loader2, Plus, Trash2 } from "lucide-react";
+import { FileUploadField } from "@/components/common/FileUploadField";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -25,6 +26,7 @@ import {
   serviceCategoryKeys,
   updateService,
 } from "@/lib/api/services";
+import { uploadServiceImage } from "@/lib/api/uploads";
 import { serviceFormSchema, toServicePayload } from "./service-schema";
 
 const EMPTY_VALUES = {
@@ -148,7 +150,6 @@ export function ServiceFormDialog({ open, onOpenChange, service = null }) {
   const isEdit = Boolean(service);
   const queryClient = useQueryClient();
   const [serverError, setServerError] = useState("");
-  const [failedImageUrl, setFailedImageUrl] = useState("");
 
   const nameId = useId();
   const categorySelectId = useId();
@@ -180,7 +181,6 @@ export function ServiceFormDialog({ open, onOpenChange, service = null }) {
   const chargesArray = useFieldArray({ control, name: "additionalCharges" });
 
   const pricingType = useWatch({ control, name: "pricingType" });
-  const watchedImageUrl = useWatch({ control, name: "imageUrl" });
 
   useEffect(() => {
     if (!open) return;
@@ -228,7 +228,10 @@ export function ServiceFormDialog({ open, onOpenChange, service = null }) {
   });
 
   const mutation = useMutation({
-    mutationFn: (payload) => (isEdit ? updateService(service.publicId, payload) : createService(payload)),
+    mutationFn: async (values) => {
+      const payload = { ...values, imageUrl: await uploadServiceImage(values.imageUrl) };
+      return isEdit ? updateService(service.publicId, payload) : createService(payload);
+    },
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: serviceCatalogKeys.all });
       toast.success(isEdit ? "Service updated." : "Service created.");
@@ -248,10 +251,7 @@ export function ServiceFormDialog({ open, onOpenChange, service = null }) {
 
   const handleOpenChange = (next) => {
     if (mutation.isPending) return;
-    if (!next) {
-      setServerError("");
-      setFailedImageUrl("");
-    }
+    if (!next) setServerError("");
     onOpenChange(next);
   };
 
@@ -259,9 +259,6 @@ export function ServiceFormDialog({ open, onOpenChange, service = null }) {
     setServerError("");
     mutation.mutate(toServicePayload(values, { isEdit }));
   };
-
-  const trimmedImage = (watchedImageUrl || "").trim();
-  const canPreviewImage = /^https?:\/\//i.test(trimmedImage) && trimmedImage !== failedImageUrl;
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
@@ -368,15 +365,22 @@ export function ServiceFormDialog({ open, onOpenChange, service = null }) {
 
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="grid gap-1.5">
-              <Label htmlFor={imageId}>Image URL</Label>
-              <Input
-                id={imageId}
-                type="url"
-                placeholder="https://example.com/service.jpg"
-                disabled={mutation.isPending}
-                {...register("imageUrl")}
+              <Label htmlFor={imageId}>Service image</Label>
+              <Controller
+                control={control}
+                name="imageUrl"
+                render={({ field, fieldState }) => (
+                  <FileUploadField
+                    id={imageId}
+                    kind="image"
+                    name="service image"
+                    value={field.value}
+                    onChange={field.onChange}
+                    disabled={mutation.isPending}
+                    error={fieldState.error?.message}
+                  />
+                )}
               />
-              {errors.imageUrl && <p className="text-xs text-destructive">{errors.imageUrl.message}</p>}
             </div>
 
             <div className="grid gap-1.5">
@@ -390,29 +394,6 @@ export function ServiceFormDialog({ open, onOpenChange, service = null }) {
               </select>
             </div>
           </div>
-
-          {trimmedImage && (
-            <div className="flex items-center gap-3 rounded-lg border border-border p-2.5">
-              {canPreviewImage ? (
-                <img
-                  src={trimmedImage}
-                  alt="Service preview"
-                  className="size-12 shrink-0 rounded-md object-cover"
-                  onError={() => setFailedImageUrl(trimmedImage)}
-                />
-              ) : (
-                <div
-                  aria-label="Image preview unavailable"
-                  className="flex size-12 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground"
-                >
-                  <ImageOff className="size-5" aria-hidden="true" />
-                </div>
-              )}
-              <span className="truncate text-xs text-muted-foreground">
-                {canPreviewImage ? "Image preview" : "Could not load image preview"}
-              </span>
-            </div>
-          )}
 
           <div className="grid gap-1.5">
             <Label htmlFor={descId}>Description</Label>

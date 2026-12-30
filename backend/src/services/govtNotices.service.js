@@ -8,6 +8,7 @@ const crypto = require('crypto');
 const ApiError = require('../utils/ApiError');
 const { getPrisma } = require('../config/prisma');
 const { tryWriteAuditLog } = require('./audit.service');
+const { removeUnusedFile } = require('./fileStore.service');
 const { EXAM_UPDATE_TYPES } = require('../validators/govtNotice.validators');
 
 const DEFAULT_STATE = 'West Bengal';
@@ -84,6 +85,8 @@ const publicGet = async (publicId, deps = {}) => {
 };
 
 // --- Admin ---
+
+const dropAttachment = (prisma, url, deps) => removeUnusedFile(url, (attachmentUrl) => prisma.govtJobNotice.count({ where: { attachmentUrl } }), deps);
 
 const PLAIN_FIELDS = ['title', 'organization', 'scope', 'stateName', 'noticeType', 'summary', 'details', 'vacancies', 'qualification', 'officialUrl', 'attachmentUrl'];
 const DATE_FIELDS = ['applicationStartDate', 'lastDate', 'examDate'];
@@ -169,6 +172,7 @@ const update = async ({ admin, publicId, data, req }, deps = {}) => {
     req,
     metadata: { publicId, fields: Object.keys(changes) },
   });
+  if (existing.attachmentUrl && updated.attachmentUrl !== existing.attachmentUrl) await dropAttachment(prisma, existing.attachmentUrl, deps);
   return toAdminDto(updated);
 };
 
@@ -210,6 +214,7 @@ const remove = async ({ admin, publicId, req }, deps = {}) => {
     req,
     metadata: { publicId, title: existing.title },
   });
+  if (existing.attachmentUrl) await dropAttachment(prisma, existing.attachmentUrl, deps);
   return { publicId, deleted: true };
 };
 

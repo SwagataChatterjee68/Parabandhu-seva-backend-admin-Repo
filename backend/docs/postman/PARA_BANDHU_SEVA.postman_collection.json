@@ -14677,6 +14677,437 @@
           ]
         }
       ]
+    },
+    {
+      "name": "32 - Maps",
+      "description": "Set the ids in the environment first. Same details as /api-docs.",
+      "item": [
+        {
+          "name": "Address suggestions while typing (India)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{app_access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/maps/search?q=text",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "maps",
+                "search"
+              ],
+              "query": [
+                {
+                  "key": "q",
+                  "value": "text",
+                  "disabled": false
+                },
+                {
+                  "key": "sessionToken",
+                  "value": "text",
+                  "disabled": true,
+                  "description": "A UUID made by the app: the same one for every search and the final place request of ONE address, then a new one. Keeps the searches cheap."
+                },
+                {
+                  "key": "lat",
+                  "value": "-90",
+                  "disabled": true
+                },
+                {
+                  "key": "lng",
+                  "value": "-180",
+                  "disabled": true
+                },
+                {
+                  "key": "language",
+                  "value": "en",
+                  "disabled": true,
+                  "description": "Language of the address"
+                }
+              ]
+            },
+            "description": "Wait until the user stops typing for about 400 ms. Send `lat` and `lng` together to get nearer places first. At most 5 results.\n\nRate limit: 60 requests / minute per user, counted instead of the general limit."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"No server error\", function () {",
+                  "  pm.expect(pm.response.code).to.be.below(500);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "The chosen suggestion as address fields with its location",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{app_access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/maps/places/{{place_id}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "maps",
+                "places",
+                "{{place_id}}"
+              ],
+              "query": [
+                {
+                  "key": "sessionToken",
+                  "value": "text",
+                  "disabled": true,
+                  "description": "A UUID made by the app: the same one for every search and the final place request of ONE address, then a new one. Keeps the searches cheap."
+                },
+                {
+                  "key": "language",
+                  "value": "en",
+                  "disabled": true,
+                  "description": "Language of the address"
+                }
+              ]
+            },
+            "description": "`address` has the field names of `POST /api/customer/addresses` (leave out `formattedAddress` when saving). Let the user check and complete it: unknown fields are null.\n\nRate limit: 60 requests / minute per user, counted instead of the general limit."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"No server error\", function () {",
+                  "  pm.expect(pm.response.code).to.be.below(500);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Address of a map pin or GPS position",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{app_access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/maps/reverse?lat=-90&lng=-180",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "maps",
+                "reverse"
+              ],
+              "query": [
+                {
+                  "key": "lat",
+                  "value": "-90",
+                  "disabled": false
+                },
+                {
+                  "key": "lng",
+                  "value": "-180",
+                  "disabled": false
+                },
+                {
+                  "key": "language",
+                  "value": "en",
+                  "disabled": true,
+                  "description": "Language of the address"
+                }
+              ]
+            },
+            "description": "Call it when the user lets go of the pin, not while it moves. `latitude` / `longitude` are the pin itself. `address` is null when nothing is known at this point: let the user type it.\n\nRate limit: 60 requests / minute per user, counted instead of the general limit."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"No server error\", function () {",
+                  "  pm.expect(pm.response.code).to.be.below(500);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "33 - Profile photos",
+      "description": "Set the ids in the environment first. Same details as /api-docs.",
+      "item": [
+        {
+          "name": "A profile photo (no login)",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/files/avatars/{{provider_public_id}}/{{file_name}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "files",
+                "avatars",
+                "{{provider_public_id}}",
+                "{{file_name}}"
+              ]
+            },
+            "description": "Use the `avatarUrl` of a user as it is; do not build this address yourself. A new photo has a new address, so the app may keep the image.\n\nRate limit: 600 requests / minute per IP address, counted instead of the general limit."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"No server error\", function () {",
+                  "  pm.expect(pm.response.code).to.be.below(500);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "34 - Admin panel uploads",
+      "description": "Set the ids in the environment first. Same details as /api-docs.",
+      "item": [
+        {
+          "name": "A service picture (no login)",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/files/service-images/{{file_name}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "files",
+                "service-images",
+                "{{file_name}}"
+              ]
+            },
+            "description": "Use the address from the API as it is. A new file has a new address, so the app may keep it.\n\nRate limit: 600 requests / minute per IP address, counted instead of the general limit."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"No server error\", function () {",
+                  "  pm.expect(pm.response.code).to.be.below(500);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "The PDF or picture of a government job notice (no login)",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/files/notice-files/{{file_name}}",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "files",
+                "notice-files",
+                "{{file_name}}"
+              ]
+            },
+            "description": "Use the address from the API as it is. A new file has a new address, so the app may keep it.\n\nRate limit: 600 requests / minute per IP address, counted instead of the general limit."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"No server error\", function () {",
+                  "  pm.expect(pm.response.code).to.be.below(500);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Upload a service picture (requires services.approve)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{admin_access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "image/jpeg"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/admin/uploads/service-image",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "uploads",
+                "service-image"
+              ]
+            },
+            "description": "The request body is the file itself, at most 15 MB. Save the returned `url` as the `imageUrl` of the service. A replaced file is deleted.",
+            "body": {
+              "mode": "file",
+              "file": {
+                "src": ""
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"No server error\", function () {",
+                  "  pm.expect(pm.response.code).to.be.below(500);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Upload the PDF or picture of a notice (requires jobs.manage)",
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{admin_access_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/pdf"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/admin/uploads/notice-file",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "uploads",
+                "notice-file"
+              ]
+            },
+            "description": "The request body is the file itself, at most 15 MB. Save the returned `url` as the `attachmentUrl` of the notice. A replaced file is deleted.",
+            "body": {
+              "mode": "file",
+              "file": {
+                "src": ""
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"No server error\", function () {",
+                  "  pm.expect(pm.response.code).to.be.below(500);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
     }
   ]
 }

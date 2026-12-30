@@ -13,6 +13,7 @@ const { getPrisma } = require('../config/prisma');
 const { getProviderProfile } = require('./providerListing.service');
 const { notifyBooking } = require('./bookingNotification.service');
 const { haversineKm } = require('./discovery/geo');
+const { arrival } = require('./maps.service');
 const rules = require('./serviceBooking.rules');
 const { eventData, bookingNotFound, lockBooking } = require('./serviceBooking.service');
 
@@ -89,22 +90,25 @@ const getForCustomer = async ({ userId, bookingId }, deps = {}) => {
   const canTrack = rules.canShareLocation(booking, now);
   const row = canTrack ? await prisma.serviceBookingLocation.findUnique({ where: { bookingId: booking.id } }) : null;
   const age = row ? (now.getTime() - new Date(row.updatedAt).getTime()) / 1000 : Infinity;
-  if (age > MAX_AGE_SECONDS) return { canTrack, location: null, refreshAfterSeconds: UPDATE_EVERY_SECONDS };
+  if (age > MAX_AGE_SECONDS) return { canTrack, location: null, eta: null, refreshAfterSeconds: UPDATE_EVERY_SECONDS };
 
   const latitude = Number(row.latitude);
   const longitude = Number(row.longitude);
   const address = rules.parseJson(booking.addressSnapshot);
   const known = Number.isFinite(address?.latitude) && Number.isFinite(address?.longitude);
+  const isLive = age <= LIVE_SECONDS;
   return {
     canTrack,
     location: {
       latitude,
       longitude,
       updatedAt: new Date(row.updatedAt).toISOString(),
-      isLive: age <= LIVE_SECONDS,
+      isLive,
       // Straight line to the booked address, not the road distance.
       distanceKm: known ? Math.round(haversineKm(latitude, longitude, address.latitude, address.longitude) * 10) / 10 : null,
     },
+    // By road; null without a live position, without a map key or when Google fails.
+    eta: known && isLive ? await arrival({ bookingId: booking.id, from: { latitude, longitude }, to: address, now }, deps) : null,
     refreshAfterSeconds: UPDATE_EVERY_SECONDS,
   };
 };

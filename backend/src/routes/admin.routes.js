@@ -140,6 +140,10 @@ router.post(
   uploads.decide
 );
 
+// Files chosen in the admin panel. The answer's url is then saved with the service or notice.
+router.post('/uploads/service-image', requirePermission('services.approve'), uploads.readAdminFile, uploads.saveServiceImage);
+router.post('/uploads/notice-file', requirePermission('jobs.manage'), uploads.readAdminFile, uploads.saveNoticeFile);
+
 router.get('/audit-logs', requirePermission('audit_logs.view'), validate({ query: auditLogQuery }), controller.listAuditLogs);
 
 router.get('/rbac/permissions', requireSuperAdmin, controller.getRbacCatalog);

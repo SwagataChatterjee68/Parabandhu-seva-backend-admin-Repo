@@ -153,6 +153,8 @@ describe('Rate-limit configuration', () => {
     assert.equal(rl.heartbeatMax, 6);
     assert.equal(rl.heartbeatWindowMs, 60 * 1000);
     assert.deepEqual([rl.locationMax, rl.locationWindowMs], [30, 60000]);
+    assert.deepEqual([rl.filesMax, rl.filesWindowMs], [600, 60000]);
+    assert.deepEqual([rl.mapsMax, rl.mapsWindowMs], [60, 60000]);
     assert.deepEqual([rl.chatReadMax, rl.chatReadWindowMs, rl.chatSendMax, rl.chatSendWindowMs], [60, 60000, 20, 60000]);
     assert.deepEqual(config.rateLimitProblems(rl), []);
   });
@@ -209,8 +211,8 @@ describe('Dedicated routes: exact method + path only', () => {
   });
   const t = appToken('u-match');
 
-  test('only discovery, availability, heartbeat, location and booking chat are dedicated', () => {
-    assert.deepEqual(DEDICATED_ROUTES.map((r) => r.limiter), ['discovery', 'availabilityRead', 'availabilityWrite', 'heartbeat', 'location', 'location', 'chatRead', 'chatRead', 'chatSend']);
+  test('only discovery, availability, heartbeat, location, maps and booking chat are dedicated', () => {
+    assert.deepEqual(DEDICATED_ROUTES.map((r) => r.limiter), ['discovery', 'availabilityRead', 'availabilityWrite', 'heartbeat', 'location', 'location', 'maps', 'chatRead', 'chatRead', 'chatSend']);
   });
 
   test('matches the dedicated endpoints for a signed-in app user', () => {
@@ -223,6 +225,8 @@ describe('Dedicated routes: exact method + path only', () => {
     assert.equal(dedicatedLimiterFor(req('PUT', '/provider/bookings/12/location', t)), 'location');
     assert.equal(dedicatedLimiterFor(req('GET', '/customer/bookings/12/provider-location', t)), 'location');
     assert.equal(dedicatedLimiterFor(req('DELETE', '/provider/bookings/12/location', t)), null);
+    for (const p of ['/maps/search', '/maps/reverse', '/maps/places/ChIJabc']) assert.equal(dedicatedLimiterFor(req('GET', p, t)), 'maps');
+    assert.equal(dedicatedLimiterFor(req('GET', '/maps/search')), null, 'not signed in');
     assert.equal(dedicatedLimiterFor(req('POST', '/customer/bookings/12/messages')), null, 'not signed in');
     assert.equal(dedicatedLimiterFor(req('GET', `/services/${SVC}/providers`, t)), 'discovery');
     assert.equal(dedicatedLimiterFor(req('GET', '/provider/availability', t)), 'availabilityRead');

@@ -3,6 +3,7 @@ const crypto = require('crypto');
 const ApiError = require('../../utils/ApiError');
 const { getPrisma } = require('../../config/prisma');
 const { tryWriteAuditLog } = require('../audit.service');
+const { removeUnusedFile } = require('../fileStore.service');
 
 const SERVICE_TYPE = 'SERVICE';
 
@@ -286,6 +287,9 @@ const update = async ({ admin, publicId, data, req }, deps = {}) => {
       req,
       metadata: { publicId: dto.publicId, fields: Object.keys(updateData) },
     });
+    if (existing.imageUrl && dto.imageUrl !== existing.imageUrl) {
+      await removeUnusedFile(existing.imageUrl, (imageUrl) => prisma.serviceCatalog.count({ where: { imageUrl } }), deps);
+    }
     return dto;
   } catch (err) {
     if (err.code === 'P2002') {

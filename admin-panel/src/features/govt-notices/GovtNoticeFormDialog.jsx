@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useState } from "react";
-import { useForm, useWatch } from "react-hook-form";
+import { Controller, useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -9,10 +9,12 @@ import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ConfirmDialog } from "@/components/common/ConfirmDialog";
+import { FileUploadField } from "@/components/common/FileUploadField";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NOTICE_SCOPES, NOTICE_TYPES } from "@/constants/jobs";
 import { createGovtNotice, govtNoticeKeys, updateGovtNotice } from "@/lib/api/jobs";
+import { uploadNoticeFile } from "@/lib/api/uploads";
 import { cn } from "@/lib/utils";
 import { EMPTY_GOVT_NOTICE_VALUES, govtNoticeFormSchema, toGovtNoticeFormValues, toGovtNoticePayload } from "./govt-notice-schema";
 import { showPushResult } from "./push-result";
@@ -58,7 +60,10 @@ export function GovtNoticeFormDialog({ open, onOpenChange, notice = null }) {
   }, [open, notice, reset]);
 
   const mutation = useMutation({
-    mutationFn: (payload) => (isEdit ? updateGovtNotice(notice.publicId, payload) : createGovtNotice(payload)),
+    mutationFn: async (values) => {
+      const payload = { ...values, attachmentUrl: await uploadNoticeFile(values.attachmentUrl) };
+      return isEdit ? updateGovtNotice(notice.publicId, payload) : createGovtNotice(payload);
+    },
     onSuccess: async (data) => {
       await queryClient.invalidateQueries({ queryKey: govtNoticeKeys.all });
       toast.success(isEdit ? "Notice updated." : data?.notice?.status === "PUBLISHED" ? "Notice published." : "Notice saved as draft.");
@@ -174,11 +179,25 @@ export function GovtNoticeFormDialog({ open, onOpenChange, notice = null }) {
             </div>
 
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field id={id("url")} label="Official link" error={err("officialUrl")}>
+              <Field id={id("url")} label="Official website link" error={err("officialUrl")} hint="The page where people apply.">
                 <Input id={id("url")} placeholder="https://…" disabled={pending} {...register("officialUrl")} />
               </Field>
-              <Field id={id("pdf")} label="Notification PDF / attachment link" error={err("attachmentUrl")}>
-                <Input id={id("pdf")} placeholder="https://…" disabled={pending} {...register("attachmentUrl")} />
+              <Field id={id("pdf")} label="Notification PDF or photo">
+                <Controller
+                  control={control}
+                  name="attachmentUrl"
+                  render={({ field, fieldState }) => (
+                    <FileUploadField
+                      id={id("pdf")}
+                      kind="document"
+                      name="notification file"
+                      value={field.value}
+                      onChange={field.onChange}
+                      disabled={pending}
+                      error={fieldState.error?.message}
+                    />
+                  )}
+                />
               </Field>
             </div>
 

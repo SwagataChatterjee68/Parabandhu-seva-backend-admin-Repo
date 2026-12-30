@@ -1,20 +1,25 @@
-// Photos uploaded by app users: the profile photo and a service provider's documents.
+// Files uploaded by app users (profile photo, a service provider's documents) and by admins
+// (service pictures, the PDF or picture of a government job notice).
 //
 //   * The request body is the image itself (JPEG, PNG or WebP, at most 5 MB). It is checked
 //     by its content, turned upright, made smaller and saved again as JPEG, which also
 //     removes hidden data such as the place where the photo was taken.
-//   * Profile photo: public address, users.avatar_url.
+//   * Profile photo: users.avatar_url is an address of this API (GET /api/files/avatars/...),
+//     which reads the file from the private bucket. Anyone with the address can see it.
 //   * Provider documents (provider_documents): PRIVATE. The table holds the storage key,
 //     never an address. Only an admin with roles.review can open one, through a link that
 //     works for one minute; every opening is audited.
 //   * One document per type. Replacing one deletes the old file and starts a new review, so
 //     a decision (made on the document's id) never applies to a file the admin did not see.
+//   * Service pictures and notice files are public: anyone with the address can open them.
+//     The admin panel uploads on "Save" and then stores the address with the service/notice.
 //   * Documents do not change the provider's approval; the admin decides that separately.
 const crypto = require('crypto');
 const sharp = require('sharp');
 const ApiError = require('../utils/ApiError');
 const { getPrisma } = require('../config/prisma');
 const { getStorage } = require('../config/storage');
+const { putFile, openFile, removeFiles } = require('./fileStore.service');
 const audit = require('./audit.service');
 const push = require('./push.service');
 const { NOTIFICATION_TYPES, notify } = require('./notification.service');
@@ -48,27 +53,6 @@ const toJpeg = async (body, { size, square = false }) => {
   }
 };
 
-const putFile = async (storage, file) => {
-  try {
-    await storage.put({ contentType: 'image/jpeg', ...file });
-  } catch (err) {
-    if (err instanceof ApiError) throw err;
-    console.error(`[storage] upload failed: ${err.name}`);
-    throw new ApiError(502, 'The photo could not be saved. Please try again.', undefined, 'STORAGE_FAILED');
-  }
-};
-
-// Best effort: the database no longer points to these files.
-const removeFiles = async (keys, deps = {}) => {
-  for (const key of keys.filter(Boolean)) {
-    try {
-      await (deps.storage || getStorage()).remove(key);
-    } catch (err) {
-      console.error(`[storage] file not deleted, remove it by hand: ${key} (${err.errorCode || err.name})`);
-    }
-  }
-};
-
 // ---- Profile photo ------------------------------------------------------------------
 // Only files in the user's own folder: avatar_url can also be any address the user typed.
 const ownAvatarKey = (storage, { publicId, avatarUrl }) => {
@@ -81,11 +65,11 @@ const loadUser = (prisma, userId) => prisma.user.findUnique({ where: { id: BigIn
 const saveAvatar = async ({ userId, body }, deps = {}) => {
   const prisma = deps.prisma || getPrisma();
   const storage = deps.storage || getStorage();
-  storage.assertReady();
+  storage.assertReady({ withAddress: true });
   const image = await toJpeg(body, { size: 512, square: true });
   const user = await loadUser(prisma, userId);
   const key = `avatars/${user.publicId}/${crypto.randomUUID()}.jpg`;
-  await putFile(storage, { key, body: image, isPublic: true });
+  await putFile(storage, { key, body: image });
   const avatarUrl = storage.publicUrl(key);
   try {
     await prisma.user.update({ where: { id: BigInt(userId) }, data: { avatarUrl } });
@@ -105,6 +89,36 @@ const removeAvatar = async ({ userId }, deps = {}) => {
   await removeFiles([ownAvatarKey(storage, user)], { storage });
   return { avatarUrl: null };
 };
+
+// For GET /api/files/avatars/:userPublicId/:file. The key is built from two checked uuids
+// (validators), so this can only ever read the avatars folder, never a provider document.
+const openAvatar = ({ userPublicId, fileId }, deps = {}) => openFile(`avatars/${userPublicId}/${fileId}.jpg`, deps);
+
+// ---- Files uploaded in the admin panel --------------------------------------------------
+const isPdf = (b) => Buffer.isBuffer(b) && b.subarray(0, 1024).includes('%PDF-') && b.subarray(-2048).includes('%%EOF');
+
+const savePublic = async (storage, folder, file, extension) => {
+  const key = `${folder}/${crypto.randomUUID()}.${extension}`;
+  await putFile(storage, { key, ...file });
+  return { url: storage.publicUrl(key) };
+};
+
+const saveServiceImage = async ({ body }, deps = {}) => {
+  const storage = deps.storage || getStorage();
+  storage.assertReady({ withAddress: true });
+  return savePublic(storage, 'service-images', { body: await toJpeg(body, { size: 1200 }) }, 'jpg');
+};
+
+const saveNoticeFile = async ({ body }, deps = {}) => {
+  const storage = deps.storage || getStorage();
+  storage.assertReady({ withAddress: true });
+  if (isPdf(body)) return savePublic(storage, 'notice-files', { body, contentType: 'application/pdf' }, 'pdf');
+  if (!Buffer.isBuffer(body) || !isImage(body)) throw new ApiError(400, 'Choose a valid PDF, JPEG, PNG or WebP file', undefined, 'INVALID_FILE');
+  return savePublic(storage, 'notice-files', { body: await toJpeg(body, { size: 2400 }) }, 'jpg');
+};
+
+// fileId is a checked uuid (validators); folder and extension come from the route.
+const openPublicFile = ({ folder, fileId, extension }, deps = {}) => openFile(`${folder}/${fileId}.${extension}`, deps);
 
 // ---- Provider documents ---------------------------------------------------------------
 const documentView = (d) => ({
@@ -213,6 +227,10 @@ const decide = async ({ documentId, decision, note = null, reviewerUserId, admin
 module.exports = {
   DOCUMENT_TYPES,
   toJpeg,
+  openAvatar,
+  saveServiceImage,
+  saveNoticeFile,
+  openPublicFile,
   removeFiles,
   ownAvatarKey,
   saveAvatar,

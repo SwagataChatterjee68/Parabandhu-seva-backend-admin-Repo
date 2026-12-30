@@ -4,6 +4,7 @@ const config = require('../config/env');
 const { buildLocalJobsDocs } = require('./openapi.localJobs');
 const { buildAccountDocs } = require('./openapi.account');
 const { buildLocalServicesAppDocs } = require('./openapi.localServicesApp');
+const { buildMapsDocs } = require('./openapi.maps');
 const { SERVICE_CATEGORY_ICONS } = require('../validators/adminService.validators');
 const { JOB_CATEGORY_ICONS } = require('../validators/adminJob.validators');
 
@@ -3844,11 +3845,11 @@ const buildBaseSpec = () => ({
       get: {
         tags: ['Service Bookings'],
         summary: 'Where the provider is, on the way to the booking',
-        description: '`location` is null while the provider is not sharing or was silent for 10 minutes. `isLive` is false when the position is older than 60 seconds. `distanceKm` is a straight line.\n\nRate limit: 30 requests / minute per user, counted instead of the general limit.',
+        description: '`location` is null while the provider is not sharing or was silent for 10 minutes. `isLive` is false when the position is older than 60 seconds. `distanceKm` is a straight line. `eta` is by road, recalculated every 2 minutes, and null without a live position or when the map service is off.\n\nRate limit: 30 requests / minute per user, counted instead of the general limit.',
         security: [{ AppBearerAuth: [] }],
         parameters: [activeRoleHeaderParam, { name: 'bookingId', in: 'path', required: true, schema: { type: 'integer', minimum: 1 } }],
         responses: {
-          200: { description: '`{ canTrack, location: { latitude, longitude, updatedAt, isLive, distanceKm } | null, refreshAfterSeconds }`' },
+          200: { description: '`{ canTrack, location: { latitude, longitude, updatedAt, isLive, distanceKm } | null, eta: { minutes, arrivesAt, roadDistanceKm, calculatedAt } | null, refreshAfterSeconds }`' },
           400: errorRef('Validation error'),
           ...commonAuthErrors,
           403: errorRef('CUSTOMER role required'),
@@ -4717,6 +4718,9 @@ const buildOpenApiSpec = () => {
   const account = buildAccountDocs({ errorRef, commonAuthErrors });
   spec.tags.push(...account.tags);
   Object.assign(spec.paths, account.paths);
+  const maps = buildMapsDocs({ errorRef, commonAuthErrors });
+  spec.tags.push(...maps.tags);
+  Object.assign(spec.paths, maps.paths);
   Object.assign(spec.paths, buildLocalServicesAppDocs({ errorRef, commonAuthErrors, activeRoleHeaderParam }).paths);
   return spec;
 };

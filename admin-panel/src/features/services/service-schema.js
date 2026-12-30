@@ -1,17 +1,9 @@
 import { z } from "zod";
+import { fileOrAddress } from "@/lib/upload-files";
 import { DEFAULT_CURRENCY, PRICING_TYPES, SERVICE_STATUSES } from "@/constants/services";
 
 const SLUG_REGEX = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const MONEY_REGEX = /^\d{1,10}(\.\d{1,2})?$/;
-
-const isValidHttpUrl = (val) => {
-  try {
-    const u = new URL(val);
-    return u.protocol === "http:" || u.protocol === "https:";
-  } catch {
-    return false;
-  }
-};
 
 const detailListItemSchema = z.object({
   value: z
@@ -85,12 +77,8 @@ export const serviceFormSchema = z
       .max(10000, "Service Instructions must be at most 10000 characters")
       .optional()
       .default(""),
-    imageUrl: z
-      .string()
-      .trim()
-      .max(500, "Image URL must be at most 500 characters")
-      .refine((v) => v === "" || isValidHttpUrl(v), "Image URL must be a valid http(s) URL")
-      .optional(),
+    // "" (none), the saved address, or a newly chosen File (uploaded when saving).
+    imageUrl: fileOrAddress.optional(),
     pricingType: z.enum(PRICING_TYPES).default("QUOTE"),
     price: z.string().trim().optional(),
     currency: z
@@ -141,7 +129,7 @@ export function toServicePayload(values, { isEdit = false } = {}) {
       values.termsAndConditions && values.termsAndConditions.trim() ? values.termsAndConditions.trim() : null,
     serviceInstructions:
       values.serviceInstructions && values.serviceInstructions.trim() ? values.serviceInstructions.trim() : null,
-    imageUrl: values.imageUrl && values.imageUrl.trim() ? values.imageUrl.trim() : null,
+    imageUrl: values.imageUrl || null,
     pricingType: values.pricingType,
     currency: values.currency.trim().toUpperCase(),
     status: values.status,

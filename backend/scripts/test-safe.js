@@ -29,6 +29,7 @@ const SAFE_TEST_FILES = [
   'tests/adminJobs.test.js', // Admin Local Jobs: job categories + jobs (validators, mocked Prisma, stubbed admin routes)
   'tests/localJobs.test.js', // App Local Jobs: browse, apply, post, alerts, govt notices, notifications (mocked Prisma, stubbed login)
   'tests/accountPrivacy.test.js', // delete account + privacy policy (mocked mysql2 / Prisma, stubbed logins)
+  'tests/maps.test.js', // address search, map pin, arrival time (fake Google, in-memory login stub)
   'tests/localServicesApp.test.js', // popular services, Trust and Help pages of the app + the Admin page (in-memory Prisma, stubbed admin login)
   'tests/rateLimitArchitecture.test.js', // general vs dedicated rate limits, auth limiters (stub apps + unauthenticated real-app requests)
   'tests/prismaSchema.test.js', // schema file, pinned versions, prisma validate, config refusals

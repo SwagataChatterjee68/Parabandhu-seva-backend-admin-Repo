@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { fileOrAddress } from "@/lib/upload-files";
 
 const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 const URL_REGEX = /^https?:\/\/\S+$/i;
@@ -26,7 +27,8 @@ export const govtNoticeFormSchema = z
     lastDate: optionalDate,
     examDate: optionalDate,
     officialUrl: optionalUrl,
-    attachmentUrl: optionalUrl,
+    // "" (none), the saved address, or a newly chosen File (uploaded when saving).
+    attachmentUrl: fileOrAddress,
     publish: z.boolean(),
   })
   .superRefine((v, ctx) => {
@@ -94,7 +96,7 @@ export function toGovtNoticePayload(values, { isEdit = false } = {}) {
     lastDate: orNull(values.lastDate),
     examDate: orNull(values.examDate),
     officialUrl: orNull(values.officialUrl.trim()),
-    attachmentUrl: orNull(values.attachmentUrl.trim()),
+    attachmentUrl: orNull(values.attachmentUrl),
   };
   if (!isEdit) payload.status = values.publish ? "PUBLISHED" : "DRAFT";
   return payload;

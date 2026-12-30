@@ -28,6 +28,7 @@ router.use('/services', servicesRoutes);
 router.use('/customer', customerRoutes);
 router.use('/jobs', jobsRoutes);
 router.use('/notifications', notificationRoutes);
+router.use('/maps', require('./maps.routes'));
 router.get('/providers/:publicId/reviews', authenticateUser, validate({ params: providerReviewsParams, query: providerReviewsQuery }), bookingController.listProviderReviews);
 router.get('/providers/:publicId/available-times', authenticateUser, validate({ params: providerReviewsParams, query: availableTimesQuery }), bookingController.getAvailableTimes);
 router.get('/privacy-policy', privacyPolicyController.getPublic); // public: also shown before login

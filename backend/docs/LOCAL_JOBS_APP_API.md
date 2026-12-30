@@ -413,7 +413,7 @@ When there is nothing, `items` is empty and `message` is **"No notices right now
 }
 ```
 
-Open `officialUrl` / `attachmentUrl` in the browser ("Apply online", "Download notice"). `GET /api/jobs/govt-notices/{publicId}` returns one notice (`404 NOTICE_NOT_FOUND` when unpublished).
+Open `officialUrl` / `attachmentUrl` in the browser ("Apply online", "Download notice"). `attachmentUrl` is a PDF or a picture and needs no login. `GET /api/jobs/govt-notices/{publicId}` returns one notice (`404 NOTICE_NOT_FOUND` when unpublished).
 
 Notices are written by the admin team in the admin panel (**Govt Jobs & Exams**).
 

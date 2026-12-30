@@ -240,10 +240,20 @@ export function GovtNoticesView() {
                           .filter(Boolean)
                           .join(" · ") || "No dates given"}
                       </p>
-                      {n.officialUrl && (
-                        <a href={n.officialUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-xs text-brand-green hover:underline">
-                          Official link <ExternalLink className="size-3" aria-hidden="true" />
-                        </a>
+                      {(n.officialUrl || n.attachmentUrl) && (
+                        <p className="flex flex-wrap gap-x-3">
+                          {[
+                            [n.officialUrl, "Official link"],
+                            [n.attachmentUrl, "PDF / photo"],
+                          ].map(
+                            ([href, text]) =>
+                              href && (
+                                <a key={text} href={href} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-xs text-brand-green hover:underline">
+                                  {text} <ExternalLink className="size-3" aria-hidden="true" />
+                                </a>
+                              )
+                          )}
+                        </p>
                       )}
                     </div>
                     <div className="flex shrink-0 flex-wrap gap-1.5">{actions(n)}</div>

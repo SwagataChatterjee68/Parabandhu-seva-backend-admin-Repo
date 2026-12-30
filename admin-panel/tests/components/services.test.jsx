@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { server } from "../msw/server";
+import { http, HttpResponse } from "msw";
+import { API, server } from "../msw/server";
 import { SERVICE_ITEMS, SVC_ID_1, SVC_ID_2, serviceCatalogBackend } from "../msw/services";
 import { renderWithProviders } from "../utils/render";
 import { navigation } from "../utils/navigation";
 import { ServicesView } from "@/features/services/ServicesView";
+import { ServiceFormDialog } from "@/features/services/ServiceFormDialog";
 import { ServiceDetailView } from "@/features/services/ServiceDetailView";
 import { serviceFormSchema, toServicePayload } from "@/features/services/service-schema";
 import { PermissionGuard } from "@/components/auth/PermissionGuard";
@@ -28,6 +30,59 @@ beforeEach(() => {
   toasts.error.mockClear();
 });
 afterEach(() => clearAccessToken());
+
+describe("Service image upload", () => {
+  const photo = () => new File(["photo"], "ac.png", { type: "image/png" });
+  const edit = async (backend, uploadHandler) => {
+    server.use(...backend.handlers, http.post(`${API}/admin/uploads/service-image`, uploadHandler));
+    const user = userEvent.setup({ applyAccept: false });
+    const service = SERVICE_ITEMS[0];
+    renderWithProviders(<ServiceFormDialog open onOpenChange={() => {}} service={service} />);
+    const dialog = await screen.findByRole("dialog");
+    await within(dialog).findByRole("option", { name: "Home Cleaning" });
+    return { user, dialog };
+  };
+
+  it("uploads the chosen file on Save and stores its address; a failed save does not upload twice", async () => {
+    const backend = serviceCatalogBackend();
+    const uploads = [];
+    const { user, dialog } = await edit(backend, async ({ request }) => {
+      uploads.push([request.headers.get("content-type"), request.headers.get("authorization"), await request.text()]);
+      return HttpResponse.json({ success: true, message: "ok", data: { url: "https://api.test/api/files/service-images/1.jpg" } }, { status: 201 });
+    });
+    expect(within(dialog).queryByPlaceholderText(/https:/)).toBeNull();
+    expect(within(dialog).getByRole("img", { name: "Current service image" })).toHaveAttribute("src", SERVICE_ITEMS[0].imageUrl);
+    await user.upload(within(dialog).getByLabelText("Service image"), photo());
+    expect(within(dialog).getByText("ac.png")).toBeInTheDocument();
+    expect(uploads).toHaveLength(0);
+    server.use(http.patch(`${API}/admin/services/:publicId`, () => HttpResponse.json({ success: false, message: "Busy", code: "X" }, { status: 409 }), { once: true }));
+    await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Busy");
+    await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(backend.calls.update).toHaveLength(1));
+    expect(backend.calls.update[0].body.imageUrl).toBe("https://api.test/api/files/service-images/1.jpg");
+    expect(uploads).toEqual([["image/png", "Bearer test-access-token", "photo"]]);
+  });
+
+  it("refuses a wrong or too large file, removes the image, and saves nothing when the upload fails", async () => {
+    const backend = serviceCatalogBackend();
+    const { user, dialog } = await edit(backend, () => HttpResponse.json({ success: false, message: "Upload failed", code: "STORAGE_FAILED" }, { status: 502 }));
+    const input = within(dialog).getByLabelText("Service image");
+    await user.upload(input, new File(["x"], "a.pdf", { type: "application/pdf" }));
+    expect(within(dialog).getByText("Choose a JPG, PNG or WebP photo.")).toBeInTheDocument();
+    const big = photo();
+    Object.defineProperty(big, "size", { value: 16 * 1024 * 1024 });
+    await user.upload(input, big);
+    expect(within(dialog).getByText("The file is too large (maximum 15 MB).")).toBeInTheDocument();
+    await user.upload(input, photo());
+    await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Upload failed");
+    expect(backend.calls.update).toHaveLength(0);
+    await user.click(within(dialog).getByRole("button", { name: "Remove service image" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(backend.calls.update[0]?.body.imageUrl).toBeNull());
+  });
+});
 
 describe("Service Catalog UI", () => {
   it("loads services with bearer token and renders desktop table + mobile cards", async () => {
@@ -97,7 +152,7 @@ describe("Service Catalog UI", () => {
     expect(toasts.success).toHaveBeenCalledWith("Service created.");
 
     // Duplicate slug error
-    await user.click(screen.getByRole("button", { name: "New Service" }));
+    await user.click(await screen.findByRole("button", { name: "New Service" }));
     const dupDialog = await screen.findByRole("dialog");
     await user.type(within(dupDialog).getByLabelText("Name *"), "Full Home Deep Clean");
     await user.selectOptions(within(dupDialog).getByRole("combobox", { name: "Category" }), "1");
@@ -169,7 +224,7 @@ describe("Service Catalog UI", () => {
     expect(backend.calls.update[0].body.price).toBeNull();
 
     // Edit HOURLY service -> FREE
-    await user.click(within(table).getByRole("button", { name: "Edit Hourly Electrician" }));
+    await user.click(await within(table).findByRole("button", { name: "Edit Hourly Electrician" }));
     dialog = await screen.findByRole("dialog");
     await user.selectOptions(within(dialog).getByRole("combobox", { name: "Pricing type" }), "FREE");
     await user.click(within(dialog).getByRole("button", { name: "Save changes" }));

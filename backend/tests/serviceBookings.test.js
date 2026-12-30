@@ -1453,6 +1453,29 @@ describe('Live location of the provider', () => {
     assert.deepEqual(pushes, ['BOOKING_ON_THE_WAY'], 'sharing again does not notify again');
   });
 
+  test('arrival time: by road, asked at most once in 2 minutes; never breaks the position', async () => {
+    const { at, C, P } = await setup();
+    await service.accept(P, at(-1000));
+    await location.share({ ...P, ...POS }, at(-30));
+    const calls = [];
+    let trip = { distanceMeters: 4230, seconds: 600 };
+    const maps = { ready: true, route: async (x) => (calls.push(x), trip || Promise.reject(new Error('down'))) };
+    const see = async (minutes, m = maps) => location.getForCustomer(C, { ...at(minutes), maps: m });
+    assert.equal((await see(-30, { ready: false })).eta, null, 'no map key');
+    const first = (await see(-30)).eta;
+    assert.deepEqual([first.minutes, first.roadDistanceKm, first.arrivesAt], [10, 4.2, new Date(TIME - 20 * 60000).toISOString()]);
+    assert.deepEqual([calls[0].from.latitude, calls[0].to.latitude], [POS.latitude, 22.5726]);
+    await location.share({ ...P, ...POS }, at(-29));
+    assert.equal((await see(-29)).eta.minutes, 9, 'counts down without a new request');
+    assert.equal(calls.length, 1);
+    trip = null;
+    await location.share({ ...P, ...POS }, at(-28));
+    const failed = await see(-28);
+    assert.deepEqual([failed.eta, failed.location.isLive, calls.length], [null, true, 2]);
+    assert.equal((await see(-26)).eta, null, 'position is not live');
+    assert.equal(calls.length, 2);
+  });
+
   test('the position is deleted when the work starts, on cancellation and when the booking moves', async () => {
     const move = { scheduledAt: new Date(TIME + 24 * 3600 * 1000) };
     for (const leave of [

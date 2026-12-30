@@ -177,6 +177,12 @@ Only services that are `ACTIVE`, published, and in an active `SERVICE` category 
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `GET` | `/api/services/categories` | Active SERVICE categories with `serviceCount` |
+| `GET` | `/api/files/avatars/:userPublicId/:fileName` | Public: a profile photo (the `avatarUrl` of a user). Needs `PUBLIC_API_URL` |
+| `GET` | `/api/files/service-images/:fileName`, `/api/files/notice-files/:fileName` | Public: a service picture (`imageUrl`), the PDF or picture of a notice (`attachmentUrl`) |
+| `POST` | `/api/admin/uploads/service-image` (`services.approve`), `/api/admin/uploads/notice-file` (`jobs.manage`) | Admin panel: the body is the file (≤ 15 MB) → `201 { url }`, then saved as `imageUrl` / `attachmentUrl` |
+| `GET` | `/api/maps/search` | App login: address suggestions (`q`, `sessionToken`, `lat`, `lng`, `language`) |
+| `GET` | `/api/maps/places/:placeId` | App login: the chosen suggestion as address fields |
+| `GET` | `/api/maps/reverse` | App login: address of a map pin (`lat`, `lng`, `language`) |
 | `GET` | `/api/services/popular` | Popular services chosen in the Admin panel, else the most booked (`limit`) |
 | `GET` | `/api/services/trust` | Text of the app's Trust page |
 | `GET` | `/api/services/help` | Support contacts and common questions |
@@ -290,7 +296,7 @@ Tables `service_bookings` + `service_booking_events` (migration `20261216084436_
 | `GET` | `/api/providers/:publicId/reviews` | any app user | `{ items, summary: { average, count }, pagination }` |
 | `PUT` / `DELETE` | `/api/users/me/avatar` | any app user | Profile photo; the body is the image file (JPEG, PNG, WebP, ≤ 5 MB) → `{ avatarUrl }` |
 | `GET` | `/api/users/me/provider-documents` | provider or applicant | `{ documentTypes, items: [{ id, documentType, status, uploadedAt, reviewedAt }] }` |
-| `PUT` | `/api/users/me/provider-documents/:documentType` | provider or applicant | `ID_FRONT` `ID_BACK` `SELFIE` `CERTIFICATE`; the body is the image file → `{ document }` (`PENDING`). Private files; admins review them in the role request. Storage: DigitalOcean Spaces (`SPACES_*`), else `503 UPLOADS_NOT_CONFIGURED` |
+| `PUT` | `/api/users/me/provider-documents/:documentType` | provider or applicant | `ID_FRONT` `ID_BACK` `SELFIE` `CERTIFICATE`; the body is the image file → `{ document }` (`PENDING`). Private files; admins review them in the role request. Storage: one private Cloudflare R2 bucket (`R2_*`), else `503 UPLOADS_NOT_CONFIGURED` |
 | `POST` | `/api/users/me/devices` | any app user | Register this device for push (`{ "deviceToken", "deviceType": "ANDROID" \| "IOS" \| "WEB" }`) → `{ device: { id, deviceType, lastSeenAt } }` |
 | `DELETE` | `/api/users/me/devices/:deviceId` | any app user | Remove the device; call before logout (`404 DEVICE_NOT_FOUND`) |
 

@@ -248,7 +248,7 @@ export function ServiceDetailView({ publicId }) {
         <Card>
           <CardHeader>
             <CardTitle>Service image</CardTitle>
-            <CardDescription>Image URL configured on this service.</CardDescription>
+            <CardDescription>The picture the app shows for this service.</CardDescription>
           </CardHeader>
           <CardContent>
             {canShowImage ? (
@@ -261,7 +261,7 @@ export function ServiceDetailView({ publicId }) {
             ) : (
               <div className="flex aspect-video w-full flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border bg-muted/40 text-xs text-muted-foreground">
                 <ImageIcon className="size-6" aria-hidden="true" />
-                <span>{service.imageUrl ? "Image preview unavailable" : "No image URL set"}</span>
+                <span>{service.imageUrl ? "Image preview unavailable" : "No image uploaded"}</span>
               </div>
             )}
           </CardContent>

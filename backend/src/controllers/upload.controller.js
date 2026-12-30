@@ -4,6 +4,8 @@ const uploads = require('../services/upload.service');
 
 // The request body is the image file itself.
 const readImage = express.raw({ type: ['image/*', 'application/octet-stream'], limit: '5mb' });
+// Admin panel: a service picture, or the PDF/picture of a government job notice.
+const readAdminFile = express.raw({ type: ['image/*', 'application/pdf', 'application/octet-stream'], limit: '15mb' });
 
 const saveAvatar = async (req, res) => {
   res.json({ success: true, message: 'Profile photo saved', data: await uploads.saveAvatar({ userId: req.auth.userId, body: req.body }) });
@@ -19,6 +21,13 @@ const saveDocument = async (req, res) => {
   res.json({ success: true, message: 'Document sent for review', data });
 };
 
+const saveServiceImage = async (req, res) => {
+  res.status(201).json({ success: true, message: 'Picture uploaded', data: await uploads.saveServiceImage({ body: req.body }) });
+};
+const saveNoticeFile = async (req, res) => {
+  res.status(201).json({ success: true, message: 'File uploaded', data: await uploads.saveNoticeFile({ body: req.body }) });
+};
+
 const listForAdmin = async (req, res) => {
   res.json({ success: true, message: 'Provider documents', data: await uploads.listForAdmin(req.validated.params) });
 };
@@ -30,4 +39,4 @@ const decide = async (req, res) => {
   res.json({ success: true, message: 'Decision saved', data });
 };
 
-module.exports = { readImage, saveAvatar, removeAvatar, listOwnDocuments, saveDocument, listForAdmin, linkForAdmin, decide };
+module.exports = { readImage, readAdminFile, saveServiceImage, saveNoticeFile, saveAvatar, removeAvatar, listOwnDocuments, saveDocument, listForAdmin, linkForAdmin, decide };

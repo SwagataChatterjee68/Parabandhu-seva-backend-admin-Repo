@@ -124,6 +124,12 @@ const config = {
     // Live location of a provider on the way (sending and reading).
     locationWindowMs: toStrictInt(process.env.RATE_LIMIT_LOCATION_WINDOW_MS, 60 * 1000),
     locationMax: toStrictInt(process.env.RATE_LIMIT_LOCATION_MAX, 30),
+    // Profile photos (GET /api/files/...), without a login: per IP address.
+    filesWindowMs: toStrictInt(process.env.RATE_LIMIT_FILES_WINDOW_MS, 60 * 1000),
+    filesMax: toStrictInt(process.env.RATE_LIMIT_FILES_MAX, 600),
+    // Address search and map pin (GET /api/maps/...).
+    mapsWindowMs: toStrictInt(process.env.RATE_LIMIT_MAPS_WINDOW_MS, 60 * 1000),
+    mapsMax: toStrictInt(process.env.RATE_LIMIT_MAPS_MAX, 60),
     // Booking chat: reading (polling, mark as read) and sending.
     chatReadWindowMs: toStrictInt(process.env.RATE_LIMIT_CHAT_READ_WINDOW_MS, 60 * 1000),
     chatReadMax: toStrictInt(process.env.RATE_LIMIT_CHAT_READ_MAX, 60),
@@ -136,13 +142,21 @@ const config = {
     passwordResetMax: toInt(process.env.RATE_LIMIT_PASSWORD_RESET_MAX, 3),
   },
 
-  // DigitalOcean Spaces for uploaded photos (src/config/storage.js). Empty: uploads answer 503.
+  // Google Maps web services (src/config/maps.js). Empty: address search answers 503.
+  // Never set in tests, so no test can reach Google.
+  maps: { serverKey: nodeEnv === 'test' ? '' : (process.env.GOOGLE_MAPS_SERVER_KEY || '').trim() },
+
+  // Cloudflare R2 bucket for uploaded photos (src/config/storage.js). Empty: uploads answer 503.
   storage: {
-    endpoint: (process.env.SPACES_ENDPOINT || '').trim().replace(/\/+$/, ''),
-    bucket: (process.env.SPACES_BUCKET || '').trim(),
-    key: (process.env.SPACES_KEY || '').trim(),
-    secret: (process.env.SPACES_SECRET || '').trim(),
-    publicUrl: (process.env.SPACES_PUBLIC_URL || '').trim(),
+    endpoint: (process.env.R2_ENDPOINT || '').trim(),
+    bucket: (process.env.R2_BUCKET || '').trim(),
+    key: (process.env.R2_ACCESS_KEY_ID || '').trim(),
+    secret: (process.env.R2_SECRET_ACCESS_KEY || '').trim(),
+    // This API's own public address; files are shown through /api/files.
+    // On a developer's own computer it may be left out.
+    publicApiUrl: (process.env.PUBLIC_API_URL || (nodeEnv === 'development' ? `http://localhost:${toInt(process.env.PORT, 5000)}` : '')).trim(),
+    // A photo address saved on the live server must work on every phone.
+    requirePublicHttps: nodeEnv === 'production',
   },
 
   // Firebase Admin SDK, used only to verify Firebase ID tokens for Google Login.
@@ -190,6 +204,10 @@ const BOUNDED_RATE_LIMITS = [
   ['heartbeatWindowMs', 'RATE_LIMIT_HEARTBEAT_WINDOW_MS', 'windowMs'],
   ['locationMax', 'RATE_LIMIT_LOCATION_MAX', 'count'],
   ['locationWindowMs', 'RATE_LIMIT_LOCATION_WINDOW_MS', 'windowMs'],
+  ['filesMax', 'RATE_LIMIT_FILES_MAX', 'count'],
+  ['filesWindowMs', 'RATE_LIMIT_FILES_WINDOW_MS', 'windowMs'],
+  ['mapsMax', 'RATE_LIMIT_MAPS_MAX', 'count'],
+  ['mapsWindowMs', 'RATE_LIMIT_MAPS_WINDOW_MS', 'windowMs'],
   ['chatReadMax', 'RATE_LIMIT_CHAT_READ_MAX', 'count'],
   ['chatReadWindowMs', 'RATE_LIMIT_CHAT_READ_WINDOW_MS', 'windowMs'],
   ['chatSendMax', 'RATE_LIMIT_CHAT_SEND_MAX', 'count'],

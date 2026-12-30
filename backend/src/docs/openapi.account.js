@@ -130,6 +130,93 @@ const buildAccountDocs = ({ errorRef, commonAuthErrors }) => {
           },
         },
       },
+      '/api/files/avatars/{userPublicId}/{fileName}': {
+        get: {
+          tags: ['Users & Marketplace Roles'],
+          summary: 'A profile photo (no login)',
+          description: 'Use the `avatarUrl` of a user as it is; do not build this address yourself. A new photo has a new address, so the app may keep the image.\n\nRate limit: 600 requests / minute per IP address, counted instead of the general limit.',
+          security: [],
+          parameters: [
+            { name: 'userPublicId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+            { name: 'fileName', in: 'path', required: true, schema: { type: 'string' }, example: 'aaaaaaaa-1111-4111-8111-111111111111.jpg' },
+          ],
+          responses: {
+            200: { description: 'JPEG, 512 x 512', content: { 'image/jpeg': { schema: { type: 'string', format: 'binary' } } } },
+            400: errorRef('Not a photo address'),
+            404: errorRef('FILE_NOT_FOUND: replaced or removed; show the default picture'),
+            429: errorRef('Too many photo requests'),
+            502: errorRef('STORAGE_FAILED'),
+          },
+        },
+      },
+      '/api/files/service-images/{fileName}': {
+        get: {
+          tags: ['Public Service Catalog'],
+          summary: 'A service picture (no login)',
+          description: 'Use the address from the API as it is. A new file has a new address, so the app may keep it.\n\nRate limit: 600 requests / minute per IP address, counted instead of the general limit.',
+          security: [],
+          parameters: [{ name: 'fileName', in: 'path', required: true, schema: { type: 'string' }, example: 'aaaaaaaa-1111-4111-8111-111111111111.jpg' }],
+          responses: {
+            200: { description: 'The file', content: { 'image/jpeg': { schema: { type: 'string', format: 'binary' } } } },
+            400: errorRef('Not a file address'),
+            404: errorRef('FILE_NOT_FOUND'),
+            429: errorRef('Too many file requests'),
+            502: errorRef('STORAGE_FAILED'),
+          },
+        },
+      },
+      '/api/files/notice-files/{fileName}': {
+        get: {
+          tags: ['App Government Jobs'],
+          summary: 'The PDF or picture of a government job notice (no login)',
+          description: 'Use the address from the API as it is. A new file has a new address, so the app may keep it.\n\nRate limit: 600 requests / minute per IP address, counted instead of the general limit.',
+          security: [],
+          parameters: [{ name: 'fileName', in: 'path', required: true, schema: { type: 'string' }, example: 'aaaaaaaa-1111-4111-8111-111111111111.pdf' }],
+          responses: {
+            200: { description: 'The file', content: { 'application/pdf': { schema: { type: 'string', format: 'binary' } }, 'image/jpeg': { schema: { type: 'string', format: 'binary' } } } },
+            400: errorRef('Not a file address'),
+            404: errorRef('FILE_NOT_FOUND'),
+            429: errorRef('Too many file requests'),
+            502: errorRef('STORAGE_FAILED'),
+          },
+        },
+      },
+      '/api/admin/uploads/service-image': {
+        post: {
+          tags: ['Admin Service Catalog'],
+          summary: 'Upload a service picture (requires services.approve)',
+          description: 'The request body is the file itself, at most 15 MB. Save the returned \`url\` as the \`imageUrl\` of the service. A replaced file is deleted.',
+          security: adminAuth,
+          requestBody: { required: true, content: { 'image/jpeg': { schema: { type: 'string', format: 'binary' } }, 'image/png': { schema: { type: 'string', format: 'binary' } }, 'image/webp': { schema: { type: 'string', format: 'binary' } } } },
+          responses: {
+            201: { description: '`{ url }`' },
+            400: errorRef('IMAGE_REQUIRED or INVALID_IMAGE'),
+            ...commonAuthErrors,
+            403: errorRef('Missing services.approve permission'),
+            413: errorRef('PAYLOAD_TOO_LARGE'),
+            502: errorRef('STORAGE_FAILED'),
+            503: errorRef('UPLOADS_NOT_CONFIGURED'),
+          },
+        },
+      },
+      '/api/admin/uploads/notice-file': {
+        post: {
+          tags: ['Admin Government Jobs'],
+          summary: 'Upload the PDF or picture of a notice (requires jobs.manage)',
+          description: 'The request body is the file itself, at most 15 MB. Save the returned \`url\` as the \`attachmentUrl\` of the notice. A replaced file is deleted.',
+          security: adminAuth,
+          requestBody: { required: true, content: { 'application/pdf': { schema: { type: 'string', format: 'binary' } }, 'image/jpeg': { schema: { type: 'string', format: 'binary' } }, 'image/png': { schema: { type: 'string', format: 'binary' } }, 'image/webp': { schema: { type: 'string', format: 'binary' } } } },
+          responses: {
+            201: { description: '`{ url }`' },
+            400: errorRef('INVALID_FILE or INVALID_IMAGE'),
+            ...commonAuthErrors,
+            403: errorRef('Missing jobs.manage permission'),
+            413: errorRef('PAYLOAD_TOO_LARGE'),
+            502: errorRef('STORAGE_FAILED'),
+            503: errorRef('UPLOADS_NOT_CONFIGURED'),
+          },
+        },
+      },
       '/api/users/me/devices': {
         post: {
           tags: ['Users & Marketplace Roles'],

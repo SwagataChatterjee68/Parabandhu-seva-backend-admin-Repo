@@ -168,6 +168,21 @@ All require `Authorization: Bearer <appAccessToken>` and `CUSTOMER` role (if `X-
 
 ---
 
+### 5a. Address Search, Map Pin (`/api/maps`)
+App login needed (any role). 60 requests per minute per user. The app never calls Google Places, Geocoding or Routes itself; it only needs its own key for showing the map (Maps SDK).
+| Step | API | Notes |
+| --- | --- | --- |
+| Suggestions while typing | `GET /api/maps/search?q=&sessionToken=&lat=&lng=&language=` | `{ items: [{ placeId, title, subtitle }] }`, at most 5. From 3 characters, after ~400 ms without typing. `lat`/`lng` (optional, together): nearer places first |
+| User picks one | `GET /api/maps/places/:placeId?sessionToken=&language=` | `{ address }` |
+| User drops the pin / "Use my location" | `GET /api/maps/reverse?lat=&lng=&language=` | `{ address }` or `{ address: null }` (let the user type it). Call it when the pin is released, not while it moves |
+
+- `address`: `formattedAddress, addressLine1, addressLine2, city, district, state, postalCode, countryCode, latitude, longitude`. Same names as `POST /api/customer/addresses`; leave out `formattedAddress` when saving. Fields can be `null`: show the form so the user can check and complete it.
+- `sessionToken`: a UUID made by the app; the same one from the first letter to the place request, then a new one.
+- `language`: `en` (default), `bn`, `hi`.
+- `503 MAPS_NOT_CONFIGURED`: hide the search, the user types the address. `502 MAPS_UNAVAILABLE`: "try again" or type it. `404 PLACE_NOT_FOUND`: search again.
+
+---
+
 ### 6. Service Booking Creation
 - **Method & Path:** `POST /api/services/:publicId/bookings`
 - **Auth / Role:** `Authorization: Bearer <appAccessToken>`, `CUSTOMER` role
@@ -285,7 +300,7 @@ All `/api/provider/*` endpoints require `Authorization: Bearer <appAccessToken>`
 
 ### Photos (profile photo and provider ID)
 The request body is the image file itself, not multipart and not JSON: `http.put(uri, headers: { 'Authorization': ..., 'Content-Type': 'image/jpeg' }, body: await file.readAsBytes())`. JPEG, PNG or WebP, at most 5 MB; make it smaller first (for example `image_picker` with `maxWidth: 2000, imageQuality: 85`). HEIC is refused.
-- `PUT /api/users/me/avatar` → `200 { avatarUrl }`; `DELETE` removes it.
+- `PUT /api/users/me/avatar` → `200 { avatarUrl }`; `DELETE` removes it. Show `avatarUrl` as it is (`Image.network`, no token); it changes with every new photo. `404`: show the default picture.
 - `GET /api/users/me/provider-documents` → `200 { documentTypes, items: [{ id, documentType, status: "PENDING" | "APPROVED" | "REJECTED", uploadedAt, reviewedAt }] }`. Works after the provider application, before approval (`403 PROVIDER_PROFILE_REQUIRED` without one).
 - `PUT /api/users/me/provider-documents/:documentType` (`ID_FRONT`, `ID_BACK`, `SELFIE`, `CERTIFICATE`) → `200 { document }`. Uploading a type again replaces it and starts a new review. The app cannot open an uploaded document again; show its status.
 - For Aadhaar, ask for a masked copy (only the last 4 digits visible).
@@ -294,7 +309,7 @@ The request body is the image file itself, not multipart and not JSON: `http.put
 
 ### Live Location (provider on the way)
 - Provider: show "On my way" when `canShareLocation`. After the tap (and the phone's location permission) send `PUT /api/provider/bookings/:bookingId/location` (`{ "latitude": number, "longitude": number }`, at most 7 decimals) every `updateEverySeconds` (15). Stop on `409 LOCATION_NOT_ALLOWED`, after "Start work", or with `DELETE` on the same address when the provider switches sharing off. Show the provider clearly that sharing is on.
-- Customer: when `canTrackProvider`, call `GET /api/customer/bookings/:bookingId/provider-location` every `refreshAfterSeconds` while the map is visible. `location: null`: not sharing. `isLive: false`: show "last seen" with `updatedAt`. `distanceKm` is a straight line, not the road distance.
+- Customer: when `canTrackProvider`, call `GET /api/customer/bookings/:bookingId/provider-location` every `refreshAfterSeconds` while the map is visible. `location: null`: not sharing. `isLive: false`: show "last seen" with `updatedAt`. `distanceKm` is a straight line, not the road distance. `eta`: `null`, or `{ minutes, arrivesAt, roadDistanceKm, calculatedAt }` by road without live traffic (recalculated every 2 minutes): show "Arriving in about N min".
 - Push `BOOKING_ON_THE_WAY` to the customer when the provider starts sharing.
 
 ### Booking Chat (customers and providers)

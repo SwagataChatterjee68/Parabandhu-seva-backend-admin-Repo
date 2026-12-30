@@ -94,6 +94,8 @@ Responses include standard `RateLimit` and `RateLimit-Policy` headers. When a li
 | Provider discovery `GET /api/services/:publicId/providers` (signed in) | 60 per minute per user, instead of the general limit |
 | Provider availability `GET` / `PATCH /api/provider/availability` (signed in) | 30 / 10 per minute per provider, instead of the general limit |
 | Provider heartbeat `POST /api/provider/availability/heartbeat` (signed in) | 6 per minute per provider, instead of the general limit |
+| Profile photos `GET /api/files/...` | 600 per minute per IP address, instead of the general limit |
+| Address search `GET /api/maps/...` (signed in) | 60 per minute per user, instead of the general limit |
 | Login, failed attempts only | 5 per 15 minutes per IP + email; 20 per email from any IP; 30 per IP across any emails |
 | Admin login | Same as login, counted separately |
 | Registration | 5 per hour per IP |

@@ -14,7 +14,7 @@
 //   1. A request matching one of the DEDICATED_ROUTES below (exact method + exact
 //      path) AND carrying a correctly signed app access token is counted ONLY by
 //      that route's own per-user limiter (discovery, availability read/write,
-//      heartbeat, booking chat, live location). It does not use up the general limit.
+//      heartbeat, booking chat, live location, address search). It does not use up the general limit.
 //   2. Every other /api request - including anonymous or forged-token requests
 //      to the dedicated paths - is counted by the general (global) limiter, as
 //      before: per user when signed in, otherwise per IP.
@@ -103,6 +103,7 @@ const DEDICATED_ROUTES = Object.freeze([
   { limiter: 'heartbeat', methods: ['POST'], pattern: /^\/api\/provider\/availability\/heartbeat\/?$/i },
   { limiter: 'location', methods: ['GET', 'HEAD'], pattern: /^\/api\/customer\/bookings\/[^/]+\/provider-location\/?$/i },
   { limiter: 'location', methods: ['PUT'], pattern: /^\/api\/provider\/bookings\/[^/]+\/location\/?$/i },
+  { limiter: 'maps', methods: ['GET', 'HEAD'], pattern: /^\/api\/maps\/(search|reverse|places\/[^/]+)\/?$/i },
   { limiter: 'chatRead', methods: ['GET', 'HEAD'], pattern: /^\/api\/(customer|provider)\/bookings\/[^/]+\/messages\/?$/i },
   { limiter: 'chatRead', methods: ['POST'], pattern: /^\/api\/(customer|provider)\/bookings\/[^/]+\/messages\/read\/?$/i },
   { limiter: 'chatSend', methods: ['POST'], pattern: /^\/api\/(customer|provider)\/bookings\/[^/]+\/messages\/?$/i },
@@ -248,6 +249,16 @@ const createRateLimiters = (rl = config.rateLimit, { store } = {}) => {
     message: 'Too many admin requests. Please slow down and try again shortly.',
   });
 
+  // 6b. Profile photos (GET /api/files/...): images load without a login token and many at
+  //     once, so they have their own per-IP limit INSTEAD of the general one (app.js).
+  const filesLimiter = b({
+    name: 'files',
+    windowMs: rl.filesWindowMs,
+    limit: rl.filesMax,
+    keyGenerator: ipKey,
+    message: 'Too many photo requests. Please wait a moment and try again.',
+  });
+
   // 7. Dedicated per-user limits (see DEDICATED_ROUTES). Only reached through
   //    apiRateLimiter, which sends a request here only when it carries a verified
   //    app token, so the key is always the signed-in user's public id.
@@ -294,6 +305,14 @@ const createRateLimiters = (rl = config.rateLimit, { store } = {}) => {
       keyGenerator: userKey,
       message: 'Too many location requests. Please wait a moment and try again.',
     }),
+    // GET /api/maps/... - 60 / minute per user (one request per pause while typing).
+    maps: b({
+      name: 'maps',
+      windowMs: rl.mapsWindowMs,
+      limit: rl.mapsMax,
+      keyGenerator: userKey,
+      message: 'Too many address searches. Please wait a moment and try again.',
+    }),
     // GET .../bookings/:id/messages and POST .../messages/read - 60 / minute per user
     // (an open chat polls every few seconds).
     chatRead: b({
@@ -330,6 +349,7 @@ const createRateLimiters = (rl = config.rateLimit, { store } = {}) => {
     changePasswordLimiter,
     deleteAccountLimiter,
     adminApiLimiter,
+    filesLimiter,
     discoveryLimiter: dedicated.discovery,
     availabilityReadLimiter: dedicated.availabilityRead,
     availabilityWriteLimiter: dedicated.availabilityWrite,

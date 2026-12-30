@@ -142,6 +142,30 @@ describe("Govt Jobs & Exams UI", () => {
     expect(toasts.success).toHaveBeenCalledWith("Notification sent to app users.");
   });
 
+  it("uploads a PDF from the computer and saves its address", async () => {
+    const backend = govtNoticesBackend();
+    let sent;
+    server.use(
+      ...backend.handlers,
+      http.post(`${API}/admin/uploads/notice-file`, async ({ request }) => {
+        sent = [request.headers.get("content-type"), await request.text()];
+        return HttpResponse.json({ success: true, message: "ok", data: { url: "https://api.test/api/files/notice-files/1.pdf" } }, { status: 201 });
+      })
+    );
+    const user = userEvent.setup();
+    renderWithProviders(<GovtNoticesView />);
+    await user.click(await screen.findByRole("button", { name: "New notice" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByLabelText(/^Title/), "WBP Constable 2027");
+    await user.type(within(dialog).getByLabelText(/^Organization/), "WB Police");
+    await user.upload(within(dialog).getByLabelText("Notification PDF or photo"), new File(["%PDF-1.4"], "notice.pdf", { type: "application/pdf" }));
+    expect(within(dialog).getByText("notice.pdf")).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Save notice" }));
+    await waitFor(() => expect(backend.calls.create[0]?.attachmentUrl).toBe("https://api.test/api/files/notice-files/1.pdf"));
+    expect(sent).toEqual(["application/pdf", "%PDF-1.4"]);
+    expect(await screen.findByRole("link", { name: "PDF / photo" })).toHaveAttribute("href", "https://api.test/api/files/notice-files/1.pdf");
+  });
+
   it("offers to send the notification again only while users were not notified", async () => {
     const backend = govtNoticesBackend();
     server.use(...backend.handlers);

@@ -81,6 +81,7 @@ async function readJson(response) {
 
 /** One HTTP round trip, no authentication logic. */
 async function send(path, { method = "GET", body, query, headers, signal } = {}) {
+  const isFile = body instanceof Blob; // an upload: the body is the file itself
   const init = {
     method,
     signal,
@@ -91,10 +92,10 @@ async function send(path, { method = "GET", body, query, headers, signal } = {})
       Accept: "application/json",
       // Marks the request as coming from our own script (CSRF defence for cookie endpoints).
       "X-Requested-With": "XMLHttpRequest",
-      ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+      ...(body !== undefined ? { "Content-Type": isFile ? body.type || "application/octet-stream" : "application/json" } : {}),
       ...headers,
     },
-    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    ...(body !== undefined ? { body: isFile ? body : JSON.stringify(body) } : {}),
   };
 
   let response;
@@ -187,7 +188,7 @@ function reportIfSessionEnded(err) {
  * @param {string} path path below NEXT_PUBLIC_API_URL, e.g. "/health"
  * @param {object} [options]
  * @param {"GET"|"POST"|"PUT"|"PATCH"|"DELETE"} [options.method]
- * @param {unknown} [options.body] JSON-serialisable request body
+ * @param {unknown} [options.body] JSON-serialisable request body, or a File to upload
  * @param {Record<string, any>} [options.query] query-string parameters
  * @param {Record<string, string>} [options.headers] extra headers
  * @param {AbortSignal} [options.signal] cancels the request (TanStack Query passes one)

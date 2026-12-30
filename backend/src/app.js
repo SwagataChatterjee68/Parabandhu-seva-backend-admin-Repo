@@ -10,7 +10,8 @@ const apiRoutes = require('./routes');
 const publicPagesRoutes = require('./routes/publicPages.routes');
 const notFound = require('./middleware/notFound');
 const errorHandler = require('./middleware/errorHandler');
-const { apiRateLimiter } = require('./middleware/rateLimiters');
+const { apiRateLimiter, filesLimiter } = require('./middleware/rateLimiters');
+const filesRoutes = require('./routes/files.routes');
 
 // Refuse to start with missing/unsafe security settings (e.g. no JWT secret).
 config.assertRuntimeConfig();
@@ -58,7 +59,10 @@ app.use(
   })
 );
 
-// Rate limit for every /api request (before body parsing, so floods are rejected
+// Pictures and notice PDFs: their own per-IP limit, and phones may keep them (unlike API answers).
+app.use('/api/files', filesLimiter, filesRoutes);
+
+// Rate limit for every other /api request (before body parsing, so floods are rejected
 // cheaply): the general limit, or - for the few exact endpoints listed in
 // src/middleware/rateLimiters.js (DEDICATED_ROUTES) - their own per-user limit.
 app.use('/api', apiRateLimiter);
