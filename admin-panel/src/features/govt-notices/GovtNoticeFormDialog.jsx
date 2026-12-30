@@ -64,8 +64,8 @@ export function GovtNoticeFormDialog({ open, onOpenChange, notice = null }) {
       const payload = { ...values, attachmentUrl: await uploadNoticeFile(values.attachmentUrl) };
       return isEdit ? updateGovtNotice(notice.publicId, payload) : createGovtNotice(payload);
     },
-    onSuccess: async (data) => {
-      await queryClient.invalidateQueries({ queryKey: govtNoticeKeys.all });
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: govtNoticeKeys.all });
       toast.success(isEdit ? "Notice updated." : data?.notice?.status === "PUBLISHED" ? "Notice published." : "Notice saved as draft.");
       showPushResult(data?.push);
       setConfirmPayload(null);

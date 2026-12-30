@@ -232,8 +232,8 @@ export function ServiceFormDialog({ open, onOpenChange, service = null }) {
       const payload = { ...values, imageUrl: await uploadServiceImage(values.imageUrl) };
       return isEdit ? updateService(service.publicId, payload) : createService(payload);
     },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: serviceCatalogKeys.all });
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: serviceCatalogKeys.all });
       toast.success(isEdit ? "Service updated." : "Service created.");
       onOpenChange(false);
     },
