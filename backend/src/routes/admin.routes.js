@@ -373,4 +373,7 @@ router.patch(
 router.post('/govt-notices/:publicId/notify', jobsManage, validate({ params: gv.noticeParams, body: emptyBody }), jobController.notifyNotice);
 router.delete('/govt-notices/:publicId', jobsManage, validate({ params: gv.noticeParams }), jobController.deleteNotice);
 
+// Legal Services: advocate review, practice areas, settings (docs/legal-services).
+router.use('/legal', require('./adminLegal.routes'));
+
 module.exports = router;

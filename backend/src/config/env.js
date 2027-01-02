@@ -135,6 +135,10 @@ const config = {
     chatReadMax: toStrictInt(process.env.RATE_LIMIT_CHAT_READ_MAX, 60),
     chatSendWindowMs: toStrictInt(process.env.RATE_LIMIT_CHAT_SEND_WINDOW_MS, 60 * 1000),
     chatSendMax: toStrictInt(process.env.RATE_LIMIT_CHAT_SEND_MAX, 20),
+    // Advocate verification documents (PUT /api/advocate/onboarding/documents/:type), per
+    // user, in addition to the general limit: each one is scanned and encrypted.
+    legalUploadWindowMs: toStrictInt(process.env.RATE_LIMIT_LEGAL_UPLOAD_WINDOW_MS, 60 * 60 * 1000),
+    legalUploadMax: toStrictInt(process.env.RATE_LIMIT_LEGAL_UPLOAD_MAX, 20),
     // Reserved for future OTP / password-reset endpoints (not implemented yet).
     otpWindowMs: toInt(process.env.RATE_LIMIT_OTP_WINDOW_MS, 10 * 60 * 1000),
     otpMax: toInt(process.env.RATE_LIMIT_OTP_MAX, 3),
@@ -157,6 +161,17 @@ const config = {
     publicApiUrl: (process.env.PUBLIC_API_URL || (nodeEnv === 'development' ? `http://localhost:${toInt(process.env.PORT, 5000)}` : '')).trim(),
     // A photo address saved on the live server must work on every phone.
     requirePublicHttps: nodeEnv === 'production',
+  },
+
+  // Legal Services (src/services/legal). Everything is off when these are empty.
+  legal: {
+    // First of the two locks for advocate search and booking: open ONLY with the exact
+    // text "true". Needs the written Indian legal opinion first.
+    publicAccessAllowed: (process.env.LEGAL_PUBLIC_ACCESS_ALLOWED || '').trim().toLowerCase() === 'true',
+    // Encryption keys of legal documents: "1:<base64>,2:<base64>". Never used in tests.
+    documentKeys: nodeEnv === 'test' ? '' : (process.env.LEGAL_DOCUMENT_KEYS || '').trim(),
+    // ClamAV (clamd) on a private address. Never contacted by tests.
+    scanner: { host: nodeEnv === 'test' ? '' : (process.env.LEGAL_SCANNER_HOST || '').trim(), port: toStrictInt(process.env.LEGAL_SCANNER_PORT, 3310) },
   },
 
   // Firebase Admin SDK, used only to verify Firebase ID tokens for Google Login.
@@ -212,6 +227,8 @@ const BOUNDED_RATE_LIMITS = [
   ['chatReadWindowMs', 'RATE_LIMIT_CHAT_READ_WINDOW_MS', 'windowMs'],
   ['chatSendMax', 'RATE_LIMIT_CHAT_SEND_MAX', 'count'],
   ['chatSendWindowMs', 'RATE_LIMIT_CHAT_SEND_WINDOW_MS', 'windowMs'],
+  ['legalUploadMax', 'RATE_LIMIT_LEGAL_UPLOAD_MAX', 'count'],
+  ['legalUploadWindowMs', 'RATE_LIMIT_LEGAL_UPLOAD_WINDOW_MS', 'windowMs'],
 ];
 
 // Names only (never values) of rate-limit settings outside their bounds.

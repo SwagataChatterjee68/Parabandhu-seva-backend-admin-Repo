@@ -29,9 +29,10 @@ import {
  * @param {(note: string) => void} props.onConfirm receives the trimmed note ("" when empty)
  * @param {{ label: string, placeholder?: string, maxLength?: number, required?: boolean, minLength?: number }} [props.note]
  *   show a note field; `required` keeps the confirm button disabled until it is filled in
+ * @param {boolean} [props.blocked] keeps the confirm button disabled (e.g. until a box is ticked)
  * @param {import("react").ReactNode} [props.children] extra content (e.g. a warning)
  */
-export function ConfirmDialog({ open, onOpenChange, title, description, confirmLabel, variant = "default", pending = false, onConfirm, note, children }) {
+export function ConfirmDialog({ open, onOpenChange, title, description, confirmLabel, variant = "default", pending = false, blocked = false, onConfirm, note, children }) {
   return (
     <AlertDialog open={open} onOpenChange={(next) => (!pending ? onOpenChange(next) : undefined)}>
       <AlertDialogContent className="data-[size=default]:sm:max-w-md">
@@ -42,6 +43,7 @@ export function ConfirmDialog({ open, onOpenChange, title, description, confirmL
           confirmLabel={confirmLabel}
           variant={variant}
           pending={pending}
+          blocked={blocked}
           onConfirm={onConfirm}
           note={note}
         >
@@ -52,7 +54,7 @@ export function ConfirmDialog({ open, onOpenChange, title, description, confirmL
   );
 }
 
-function ConfirmDialogBody({ title, description, confirmLabel, variant, pending, onConfirm, note, children }) {
+function ConfirmDialogBody({ title, description, confirmLabel, variant, pending, blocked, onConfirm, note, children }) {
   const [text, setText] = useState("");
   const noteId = useId();
   const max = note?.maxLength ?? 500;
@@ -64,7 +66,7 @@ function ConfirmDialogBody({ title, description, confirmLabel, variant, pending,
       className="grid gap-4"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!pending && !missing) onConfirm(text.trim());
+        if (!pending && !blocked && !missing) onConfirm(text.trim());
       }}
     >
       <AlertDialogHeader>
@@ -104,7 +106,7 @@ function ConfirmDialogBody({ title, description, confirmLabel, variant, pending,
         <AlertDialogCancel type="button" disabled={pending}>
           Cancel
         </AlertDialogCancel>
-        <Button type="submit" variant={variant} disabled={pending || missing}>
+        <Button type="submit" variant={variant} disabled={pending || blocked || missing}>
           {pending && <Loader2 data-icon="inline-start" className="animate-spin" aria-hidden="true" />}
           {confirmLabel}
         </Button>

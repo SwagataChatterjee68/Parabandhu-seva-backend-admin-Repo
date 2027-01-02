@@ -51,7 +51,7 @@ before(async () => {
 });
 
 // Answers the few reads, records every statement.
-const fakeDb = ({ hash = passwordHash, googleUid = null, admin = 0, status = 'ACTIVE', bookings = 0, wallet = 0 } = {}) => {
+const fakeDb = ({ hash = passwordHash, googleUid = null, admin = 0, status = 'ACTIVE', bookings = 0, wallet = 0, legal = 0, advocate = 0, cases = 0 } = {}) => {
   const log = [];
   const state = { committed: false };
   const removed = [];
@@ -61,8 +61,12 @@ const fakeDb = ({ hash = passwordHash, googleUid = null, admin = 0, status = 'AC
     if (/SELECT provider_uid/.test(sql)) return googleUid ? [{ provider_uid: googleUid }] : [];
     if (/SELECT public_id, avatar_url/.test(sql)) return [{ public_id: 'u-7', avatar_url: 'https://files.test/avatars/u-7/a.jpg' }];
     if (/SELECT d\.document_url/.test(sql)) return [{ document_url: 'provider-documents/x.jpg' }];
+    if (/SELECT d\.storage_key/.test(sql)) return [{ storage_key: 'legal/advocates/x' }];
     if (/FOR UPDATE/.test(sql)) return [{ public_id: 'u-7', status }];
     if (/COUNT\(\*\) AS total FROM service_bookings b WHERE/.test(sql)) return [{ total: bookings }];
+    if (/COUNT\(\*\) AS total FROM advocate_appointments a WHERE a\.client_id/.test(sql)) return [{ total: legal }];
+    if (/COUNT\(\*\) AS total FROM advocate_appointments a JOIN/.test(sql)) return [{ total: advocate }];
+    if (/COUNT\(\*\) AS total FROM legal_cases/.test(sql)) return [{ total: cases }];
     if (/COUNT\(\*\) AS total FROM wallets/.test(sql)) return [{ total: wallet }];
     if (/COUNT\(\*\)/.test(sql)) return [{ total: 0 }];
     return { affectedRows: 1 };
@@ -109,7 +113,7 @@ describe('Delete account', () => {
     const db = fakeDb();
     assert.deepEqual(await remove(db, { password: PASSWORD }), { deleted: true });
     assert.equal(db.state.committed, true);
-    assert.deepEqual(db.removed, [['avatars/u-7/a.jpg', true], ['provider-documents/x.jpg', true]], 'files go after the commit');
+    assert.deepEqual(db.removed, [['avatars/u-7/a.jpg', true], ['provider-documents/x.jpg', true], ['legal/advocates/x', true]], 'files go after the commit');
     const find = (re) => db.log.find((e) => re.test(e.sql));
     const user = find(/^\s*UPDATE users/);
     for (const part of ['phone = NULL', 'email = NULL', 'password_hash = NULL', "status = 'DELETED'", 'deleted_at = CURRENT_TIMESTAMP(3)']) {
@@ -131,6 +135,41 @@ describe('Delete account', () => {
     for (const e of db.writes()) assert.ok(e.params.includes(7), e.sql);
     // Placeholders and values always match.
     for (const e of db.log) assert.equal((e.sql.match(/\?/g) || []).length, e.params.length, e.sql);
+  });
+
+  test('legal appointments: open requests of both sides are closed, their slots freed, and texts removed', async () => {
+    const db = fakeDb();
+    await remove(db, { password: PASSWORD });
+    const closing = db.writes().filter((e) => /UPDATE advocate_appointments a SET a\.status = 'CANCELLED'/.test(e.sql));
+    assert.deepEqual(closing.map((e) => e.params[0]), ['CLIENT', 'ADVOCATE']);
+    for (const { sql } of closing) assert.match(sql, /a\.active_slot_at = NULL[\s\S]*WHERE a\.status = 'PENDING'/);
+    const events = db.writes().filter((e) => /INSERT INTO advocate_appointment_events/.test(e.sql));
+    assert.deepEqual(events.map((e) => e.params.slice(0, 3)), [['CANCELLED', 7, 'CLIENT'], ['REJECTED', 7, 'ADVOCATE']]);
+    const all = db.writes().map((e) => e.sql).join('\n');
+    for (const part of [/SET client_note = NULL WHERE client_id/, /c\.private_note = NULL/, /advocate_appointment_events SET reason = NULL WHERE actor_user_id/]) assert.match(all, part);
+  });
+
+  test('legal cases: proposals are closed, own texts and files go, and shared advocate files stay', async () => {
+    const db = fakeDb();
+    await remove(db, { password: PASSWORD });
+    const find = (re) => db.writes().filter((e) => re.test(e.sql));
+    const closing = find(/UPDATE legal_cases c SET c\.status/);
+    assert.deepEqual(closing.map((e) => e.params), [['DECLINED', 7], ['WITHDRAWN', 7]]);
+    for (const { sql } of closing) assert.match(sql, /c\.closed_at = CURRENT_TIMESTAMP\(3\) WHERE c\.status = 'PROPOSED'/);
+    assert.deepEqual(find(/INSERT INTO legal_case_events/).map((e) => [e.params[0], e.params[3]]), [['DECLINED', 'CLIENT'], ['WITHDRAWN', 'ADVOCATE']]);
+    const [notes] = find(/UPDATE legal_case_notes/);
+    assert.match(notes.sql, /body = NULL[\s\S]*author_user_id = \?[\s\S]*visibility = 'PRIVATE' OR case_id IN \(SELECT c\.id FROM legal_cases c WHERE c\.client_id = \?\)/);
+    const [log, documents] = [find(/INSERT INTO legal_document_access_logs/)[0], find(/UPDATE legal_documents/)[0]];
+    assert.ok(db.log.indexOf(log) < db.log.indexOf(documents), 'logged while the rows can still be found');
+    for (const { sql } of [log, documents]) assert.match(sql, /d\.uploaded_by = \? AND d\.deleted_at IS NULL AND \(d\.visibility = 'PRIVATE'[\s\S]*c\.client_id = \?[\s\S]*a\.client_id = \?/);
+    assert.equal(find(/legal_document_access_logs SET ip_address = NULL/).length, 1);
+  });
+
+  test('legal complaints: the text goes, the complaint itself stays', async () => {
+    const db = fakeDb();
+    await remove(db, { password: PASSWORD });
+    const changes = db.writes().filter((e) => /legal_complaints/.test(e.sql));
+    assert.deepEqual(changes.map((e) => [e.sql, e.params]), [["UPDATE legal_complaints SET description = 'Deleted with the account' WHERE complainant_id = ?", [7]]]);
   });
 
   test('a wrong confirmation changes nothing', async () => {
@@ -155,6 +194,9 @@ describe('Delete account', () => {
       [{ admin: 1 }, 403, 'ADMIN_ACCOUNT'],
       [{ bookings: 1 }, 409, 'ACCOUNT_DELETION_BLOCKED'],
       [{ wallet: 1 }, 409, 'ACCOUNT_DELETION_BLOCKED'],
+      [{ legal: 1 }, 409, 'ACCOUNT_DELETION_BLOCKED'],
+      [{ advocate: 1 }, 409, 'ACCOUNT_DELETION_BLOCKED'],
+      [{ cases: 1 }, 409, 'ACCOUNT_DELETION_BLOCKED'],
       [{ status: 'DELETED' }, 401, 'ACCOUNT_INACTIVE'],
     ]) {
       const db = fakeDb(options);

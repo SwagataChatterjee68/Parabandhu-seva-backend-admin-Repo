@@ -93,8 +93,8 @@ const getRoleRequest = async (req, res) => {
 
 const decideRoleRequest = async (req, res) => {
   const { userPublicId, roleKey } = req.validated.params;
-  const { decision, note } = req.validated.body;
-  const data = await roleRequestsService.decide({ admin: req.admin, userPublicId, roleKey, decision, note, req });
+  const { decision, note, barCouncilChecked } = req.validated.body;
+  const data = await roleRequestsService.decide({ admin: req.admin, userPublicId, roleKey, decision, note, barCouncilChecked, req });
   res.json({ success: true, message: `Role request ${data.status.toLowerCase()}`, data });
 };
 

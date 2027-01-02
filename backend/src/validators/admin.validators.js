@@ -62,6 +62,8 @@ const roleRequestParams = z.strictObject({ userPublicId: publicId, roleKey });
 const roleDecisionBody = z.strictObject({
   decision: z.enum(['APPROVE', 'REJECT', 'SUSPEND']),
   note: z.string().trim().max(500).optional(),
+  // Needed to approve an ADVOCATE: the admin checked the enrolment with the State Bar Council.
+  barCouncilChecked: z.boolean().optional(),
 });
 
 const auditLogQuery = z.strictObject({

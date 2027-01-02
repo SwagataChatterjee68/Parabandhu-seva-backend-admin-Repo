@@ -50,6 +50,7 @@ import {
   Inbox,
   FileText,
   Smartphone,
+  MessageSquareWarning,
 } from "lucide-react";
 import { PERMISSIONS as P } from "./permissions";
 import { PAGE_HREF as PROVIDERS_HREF, PAGE_TITLE as PROVIDERS_TITLE } from "@/features/service-providers/provider-list";
@@ -60,6 +61,7 @@ import { PAGE_HREF as BOOKINGS_HREF, PAGE_TITLE as BOOKINGS_TITLE } from "@/feat
 import { PAGE_HREF as BOOKING_SETTINGS_HREF, PAGE_TITLE as BOOKING_SETTINGS_TITLE } from "@/features/service-booking-settings/page-text";
 import { PAGE_HREF as COVERAGE_SETTINGS_HREF, PAGE_TITLE as COVERAGE_SETTINGS_TITLE } from "@/features/provider-coverage-settings/page-text";
 import { PAGE_HREF as PRIVACY_POLICY_HREF, PAGE_TITLE as PRIVACY_POLICY_TITLE } from "@/features/privacy-policy/page-text";
+import { LEGAL_PAGES as LEGAL } from "@/features/legal/legal-text";
 
 /**
  * @typedef {object} NavItem
@@ -125,8 +127,20 @@ export const NAV_GROUPS = [
       { key: "service-listings", label: "Service Listings", href: "/dashboard/service-listings", icon: FileCheck2, permissions: [P.SERVICES_APPROVE], available: true },
       { key: "service-listing-pending-approvals", label: "Pending Approvals", href: "/dashboard/service-listings/pending-approvals", icon: Clock3, permissions: [P.SERVICES_APPROVE], available: true },
       { key: "doctors", label: "Doctors", href: "/dashboard/doctors", icon: Stethoscope, permissions: [P.DOCTORS_MANAGE, P.ROLES_REVIEW], available: false },
-      { key: "advocates", label: "Advocates", href: "/dashboard/advocates", icon: Scale, permissions: [P.ADVOCATES_MANAGE, P.ROLES_REVIEW], available: false },
       { key: "riders", label: "Riders", href: "/dashboard/riders", icon: Bike, permissions: [P.RIDERS_MANAGE, P.ROLES_REVIEW], available: false },
+    ],
+  },
+  {
+    key: "legal",
+    icon: Scale,
+    label: "Legal Services",
+    items: [
+      { key: "legal-overview", label: LEGAL.overview.title, href: LEGAL.overview.href, icon: LayoutDashboard, permissions: [P.ADVOCATES_MANAGE, P.ROLES_REVIEW], available: true },
+      { key: "advocates", label: LEGAL.advocates.title, href: LEGAL.advocates.href, icon: Scale, permissions: [P.ROLES_REVIEW], available: true }, // the same permission as the backend
+      { key: "legal-practice-areas", label: LEGAL.practiceAreas.title, href: LEGAL.practiceAreas.href, icon: Tags, permissions: [P.ADVOCATES_MANAGE], available: true },
+      { key: "legal-appointments", label: LEGAL.appointments.title, href: LEGAL.appointments.href, icon: CalendarCheck, permissions: [P.ADVOCATES_MANAGE], available: true },
+      { key: "legal-complaints", label: LEGAL.complaints.title, href: LEGAL.complaints.href, icon: MessageSquareWarning, permissions: [P.ADVOCATES_MANAGE], available: true },
+      { key: "legal-settings", label: LEGAL.settings.title, href: LEGAL.settings.href, icon: Settings, permissions: [P.ADVOCATES_MANAGE], available: true },
     ],
   },
   {

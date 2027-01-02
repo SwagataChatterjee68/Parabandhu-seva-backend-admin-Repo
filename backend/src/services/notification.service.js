@@ -6,7 +6,7 @@
 const ApiError = require('../utils/ApiError');
 const { getPrisma } = require('../config/prisma');
 
-/** Notification types: Local Jobs and service bookings. */
+/** Notification types: Local Jobs, service bookings and Legal Services. */
 const NOTIFICATION_TYPES = {
   JOB_APPLICATION_RECEIVED: 'JOB_APPLICATION_RECEIVED', // to the poster: someone applied
   JOB_APPLICATION_STATUS: 'JOB_APPLICATION_STATUS', // to the applicant: shortlisted / interview / selected / rejected
@@ -40,6 +40,25 @@ const NOTIFICATION_TYPES = {
   // Provider documents (upload.service.js)
   PROVIDER_DOCUMENT_APPROVED: 'PROVIDER_DOCUMENT_APPROVED', // to the provider
   PROVIDER_DOCUMENT_REJECTED: 'PROVIDER_DOCUMENT_REJECTED', // to the provider
+  // Legal Services (legal/legalNotification.service.js)
+  LEGAL_PROFILE_DECISION: 'LEGAL_PROFILE_DECISION', // to the advocate: application decided or corrected
+  LEGAL_DOCUMENT_REVIEWED: 'LEGAL_DOCUMENT_REVIEWED', // to the advocate: verification document decided
+  LEGAL_APPOINTMENT_REQUESTED: 'LEGAL_APPOINTMENT_REQUESTED', // to the advocate
+  LEGAL_APPOINTMENT_CONFIRMED: 'LEGAL_APPOINTMENT_CONFIRMED', // to the client
+  LEGAL_APPOINTMENT_REJECTED: 'LEGAL_APPOINTMENT_REJECTED', // to the client
+  LEGAL_APPOINTMENT_CANCELLED: 'LEGAL_APPOINTMENT_CANCELLED', // to the other side, or to both
+  LEGAL_APPOINTMENT_UPDATED: 'LEGAL_APPOINTMENT_UPDATED', // to the client: link or note changed
+  LEGAL_APPOINTMENT_REMINDER: 'LEGAL_APPOINTMENT_REMINDER', // to both, within the hour before the start
+  LEGAL_RESCHEDULE_REQUESTED: 'LEGAL_RESCHEDULE_REQUESTED', // to the advocate
+  LEGAL_APPOINTMENT_RESCHEDULED: 'LEGAL_APPOINTMENT_RESCHEDULED', // to the client: new time accepted
+  LEGAL_RESCHEDULE_REJECTED: 'LEGAL_RESCHEDULE_REJECTED', // to the client: the old time stays
+  LEGAL_SUMMARY_SHARED: 'LEGAL_SUMMARY_SHARED', // to the client
+  LEGAL_APPOINTMENT_NO_SHOW: 'LEGAL_APPOINTMENT_NO_SHOW', // to the client
+  LEGAL_CASE_PROPOSED: 'LEGAL_CASE_PROPOSED', // to the client
+  LEGAL_CASE_UPDATED: 'LEGAL_CASE_UPDATED', // to the other side: status, details, hearing or shared note
+  LEGAL_HEARING_REMINDER: 'LEGAL_HEARING_REMINDER', // to both, the day before
+  LEGAL_DOCUMENT_ADDED: 'LEGAL_DOCUMENT_ADDED', // to the other side, shared documents only
+  LEGAL_COMPLAINT_UPDATED: 'LEGAL_COMPLAINT_UPDATED', // to the client who complained
 };
 
 const toRow = ({ userId, type, title, body, data }) => ({

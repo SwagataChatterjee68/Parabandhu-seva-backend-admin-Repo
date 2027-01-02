@@ -5,6 +5,7 @@ const { buildLocalJobsDocs } = require('./openapi.localJobs');
 const { buildAccountDocs } = require('./openapi.account');
 const { buildLocalServicesAppDocs } = require('./openapi.localServicesApp');
 const { buildMapsDocs } = require('./openapi.maps');
+const { buildLegalDocs } = require('./openapi.legal');
 const { SERVICE_CATEGORY_ICONS } = require('../validators/adminService.validators');
 const { JOB_CATEGORY_ICONS } = require('../validators/adminJob.validators');
 
@@ -368,6 +369,7 @@ const buildBaseSpec = () => ({
         properties: {
           decision: { type: 'string', enum: ['APPROVE', 'REJECT', 'SUSPEND'], example: 'APPROVE' },
           note: { type: 'string', maxLength: 500, example: 'Documents verified' },
+          barCouncilChecked: { type: 'boolean', description: 'Must be true to approve an ADVOCATE: the admin checked the enrolment with the State Bar Council.' },
         },
       },
       UserStatusBody: {
@@ -2272,7 +2274,7 @@ const buildBaseSpec = () => ({
           403: errorRef('Missing roles.review permission'),
           404: errorRef('Role request not found'),
           409: errorRef(
-            'Invalid status transition (INVALID_STATUS_TRANSITION), or - SERVICE_PROVIDER approval / re-approval - a saved coverage radius is above the CURRENT Admin maximum (COVERAGE_RADIUS_ABOVE_MAXIMUM). The radius is never reduced automatically: correct it with PATCH /api/admin/provider-coverage/{userPublicId}/services/{servicePublicId} first. `details.services[]` lists servicePublicId, serviceName, savedRadiusKm, source (REQUESTED_SERVICE | SERVICE_LISTING) and maxRadiusKm.',
+            'Invalid status transition (INVALID_STATUS_TRANSITION), or - SERVICE_PROVIDER approval / re-approval - a saved coverage radius is above the CURRENT Admin maximum (COVERAGE_RADIUS_ABOVE_MAXIMUM). The radius is never reduced automatically: correct it with PATCH /api/admin/provider-coverage/{userPublicId}/services/{servicePublicId} first. `details.services[]` lists servicePublicId, serviceName, savedRadiusKm, source (REQUESTED_SERVICE | SERVICE_LISTING) and maxRadiusKm. ADVOCATE approval also needs a complete application, both documents approved and `barCouncilChecked: true` (ADVOCATE_NOT_READY, `details.missing[]`).',
             {
               success: false,
               message: 'Approval refused: a saved coverage radius is above the current maximum of 30 km. Correct the radius first (PATCH /api/admin/provider-coverage/{userPublicId}/services/{servicePublicId}); it is never reduced automatically.',
@@ -4722,6 +4724,9 @@ const buildOpenApiSpec = () => {
   spec.tags.push(...maps.tags);
   Object.assign(spec.paths, maps.paths);
   Object.assign(spec.paths, buildLocalServicesAppDocs({ errorRef, commonAuthErrors, activeRoleHeaderParam }).paths);
+  const legal = buildLegalDocs({ errorRef, commonAuthErrors, activeRoleHeaderParam });
+  spec.tags.push(...legal.tags);
+  Object.assign(spec.paths, legal.paths);
   return spec;
 };
 

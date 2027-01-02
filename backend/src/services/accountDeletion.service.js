@@ -7,14 +7,14 @@
 //   * The user confirms with their password, or with a Google ID token when the account
 //     signs in with Google. The token must belong to the linked Google account.
 //   * Refused while something still involves another person or money: a confirmed
-//     booking that is not over yet, a booking in progress or disputed, or a wallet balance.
+//     booking or appointment that is not over yet, an accepted legal case, a booking in progress or disputed, or a wallet balance.
 //   * Requests nobody has accepted yet are closed: own booking requests are cancelled,
 //     requests received as a provider are rejected, open job posts are closed and open
 //     job applications are withdrawn.
 //   * Past bookings stay as business records, without the customer's contact details.
 //   * Everything runs in ONE transaction, together with ending every session.
 //
-// Shop orders, food orders, rides and appointments have no APIs yet. When one is built,
+// Shop orders, food orders, rides and doctor appointments have no APIs yet. When one is built,
 // add its open items to BLOCKERS and its personal data to eraseAccount().
 const { query, withTransaction } = require('../config/database');
 const ApiError = require('../utils/ApiError');
@@ -33,6 +33,9 @@ const CLOSE_REASON = 'The account was deleted';
 const OPEN_BOOKING = `(b.status IN ('IN_PROGRESS', 'DISPUTED')
         OR (b.status = 'ACCEPTED' AND b.scheduled_at > CURRENT_TIMESTAMP(3) - INTERVAL 1 DAY))`;
 
+// The same rule for confirmed appointments with an advocate.
+const OPEN_LEGAL = "a.status = 'CONFIRMED' AND a.appointment_at > CURRENT_TIMESTAMP(3) - INTERVAL 1 DAY";
+
 const BLOCKERS = [
   {
     code: 'ACTIVE_BOOKINGS',
@@ -44,6 +47,23 @@ const BLOCKERS = [
     message: 'You have accepted a customer booking that is not over yet.',
     sql: `SELECT COUNT(*) AS total FROM service_bookings b JOIN provider_profiles p ON p.id = b.provider_id
            WHERE p.user_id = ? AND ${OPEN_BOOKING}`,
+  },
+  {
+    code: 'ACTIVE_LEGAL_APPOINTMENTS',
+    message: 'You have a confirmed appointment with an advocate. Cancel it or wait until it is over.',
+    sql: `SELECT COUNT(*) AS total FROM advocate_appointments a WHERE a.client_id = ? AND ${OPEN_LEGAL}`,
+  },
+  {
+    code: 'ACTIVE_ADVOCATE_APPOINTMENTS',
+    message: 'You have confirmed a client appointment that is not over yet.',
+    sql: `SELECT COUNT(*) AS total FROM advocate_appointments a JOIN advocate_profiles p ON p.id = a.advocate_id
+           WHERE p.user_id = ? AND ${OPEN_LEGAL}`,
+  },
+  {
+    code: 'ACTIVE_LEGAL_CASES',
+    message: 'You have an open legal case. Close it first.',
+    sql: `SELECT COUNT(*) AS total FROM legal_cases c JOIN advocate_profiles p ON p.id = c.advocate_id
+           WHERE ? IN (c.client_id, p.user_id) AND c.status IN ('ACTIVE', 'ON_HOLD')`,
   },
   {
     code: 'WALLET_BALANCE',
@@ -127,6 +147,74 @@ const closeRequestedBookings = async (run, userId, { where, status, cancelledBy,
   return result.affectedRows;
 };
 
+// Legal appointments: open requests are closed (which frees their slots), and everything the
+// user wrote is removed. Time, status and fee stay for the other side's history.
+const eraseLegalAppointments = async (run, userId) => {
+  let closed = 0;
+  const sides = [
+    ['CLIENT', 'a.client_id = ?', 'CANCELLED'],
+    ['ADVOCATE', 'a.advocate_id IN (SELECT p.id FROM advocate_profiles p WHERE p.user_id = ?)', 'REJECTED'],
+  ];
+  for (const [role, own, eventType] of sides) {
+    await run(
+      `INSERT INTO advocate_appointment_events (appointment_id, event_type, from_status, to_status, actor_user_id, actor_role, reason)
+       SELECT a.id, ?, 'PENDING', 'CANCELLED', ?, ?, ? FROM advocate_appointments a WHERE a.status = 'PENDING' AND ${own}`,
+      [eventType, userId, role, CLOSE_REASON, userId]
+    );
+    const answered = role === 'ADVOCATE' ? 'a.responded_at = CURRENT_TIMESTAMP(3), ' : '';
+    const result = await run(
+      `UPDATE advocate_appointments a SET a.status = 'CANCELLED', a.active_slot_at = NULL, a.cancelled_by = ?, a.status_reason = ?,
+              ${answered}a.cancelled_at = CURRENT_TIMESTAMP(3) WHERE a.status = 'PENDING' AND ${own}`,
+      [role, CLOSE_REASON, userId]
+    );
+    closed += result.affectedRows;
+    await run(`UPDATE advocate_appointments a SET a.status_reason = NULL WHERE a.cancelled_by = ? AND a.status_reason <> ? AND ${own}`, [role, CLOSE_REASON, userId]);
+  }
+  await run('UPDATE advocate_appointments SET client_note = NULL WHERE client_id = ?', [userId]);
+  await run('UPDATE advocate_appointment_events SET reason = NULL WHERE actor_user_id = ? AND reason <> ?', [userId, CLOSE_REASON]);
+  // The summary that was shared belongs to the client as well; it stays.
+  await run(
+    `UPDATE advocate_consultations c JOIN advocate_appointments a ON a.id = c.appointment_id JOIN advocate_profiles p ON p.id = a.advocate_id
+        SET c.private_note = NULL, c.meeting_url = NULL, c.joining_note = NULL, c.address_snapshot = NULL,
+            c.next_steps = IF(c.shared_at IS NULL, NULL, c.next_steps), c.shared_summary = IF(c.shared_at IS NULL, NULL, c.shared_summary)
+      WHERE p.user_id = ?`,
+    [userId]
+  );
+  return closed;
+};
+
+// Legal cases: proposals are closed. A client's own notes and documents go. Of an advocate only
+// the private ones go, because the client still needs the shared ones. The stored files of
+// deleted documents are removed by the Legal job, which tries again when it fails.
+const eraseLegalCases = async (run, userId) => {
+  const sides = [
+    ['CLIENT', 'c.client_id = ?', 'DECLINED'],
+    ['ADVOCATE', 'c.advocate_id IN (SELECT p.id FROM advocate_profiles p WHERE p.user_id = ?)', 'WITHDRAWN'],
+  ];
+  for (const [role, own, status] of sides) {
+    await run(
+      `INSERT INTO legal_case_events (case_id, event_type, from_status, to_status, actor_user_id, actor_role, reason)
+       SELECT c.id, ?, 'PROPOSED', ?, ?, ?, ? FROM legal_cases c WHERE c.status = 'PROPOSED' AND ${own}`,
+      [status, status, userId, role, CLOSE_REASON, userId]
+    );
+    await run(`UPDATE legal_cases c SET c.status = ?, c.closed_at = CURRENT_TIMESTAMP(3) WHERE c.status = 'PROPOSED' AND ${own}`, [status, userId]);
+  }
+  await run(
+    `UPDATE legal_case_notes SET body = NULL, deleted_at = CURRENT_TIMESTAMP(3)
+      WHERE author_user_id = ? AND deleted_at IS NULL AND (visibility = 'PRIVATE' OR case_id IN (SELECT c.id FROM legal_cases c WHERE c.client_id = ?))`,
+    [userId, userId]
+  );
+  const ownDocuments = `d.uploaded_by = ? AND d.deleted_at IS NULL AND (d.visibility = 'PRIVATE'
+        OR d.case_id IN (SELECT c.id FROM legal_cases c WHERE c.client_id = ?)
+        OR d.appointment_id IN (SELECT a.id FROM advocate_appointments a WHERE a.client_id = ?))`;
+  await run(`INSERT INTO legal_document_access_logs (document_id, user_id, action) SELECT d.id, ?, 'DELETE' FROM legal_documents d WHERE ${ownDocuments}`, [userId, userId, userId, userId]);
+  await run(`UPDATE legal_documents d SET d.title = 'Deleted document', d.deleted_at = CURRENT_TIMESTAMP(3) WHERE ${ownDocuments}`, [userId, userId, userId]);
+  await run('UPDATE legal_document_access_logs SET ip_address = NULL WHERE user_id = ?', [userId]);
+  await run('UPDATE legal_case_events SET reason = NULL WHERE actor_user_id = ? AND reason <> ?', [userId, CLOSE_REASON]);
+  // A complaint stays, without its text, so that an admin can still see its kind and the advocate.
+  await run("UPDATE legal_complaints SET description = 'Deleted with the account' WHERE complainant_id = ?", [userId]);
+};
+
 // Personal columns of each role profile. The row itself stays: listings, bookings and
 // jobs refer to it. Registration numbers are unique, so they are replaced to free them.
 const PROFILE_ERASE = {
@@ -136,7 +224,9 @@ const PROFILE_ERASE = {
   SELLER: 'business_address = NULL',
   EMPLOYER: 'company_description = NULL, website_url = NULL',
   DOCTOR: "registration_no = CONCAT('deleted-', id), clinic_name = NULL",
-  ADVOCATE: "bar_registration_no = CONCAT('deleted-', id), court_name = NULL",
+  ADVOCATE: `bar_registration_no = CONCAT('deleted-', id), court_name = NULL, state_bar_council = NULL, enrolled_on = NULL,
+      languages = NULL, office_address = NULL, city = NULL, district = NULL, state = NULL, postal_code = NULL,
+      accepting_appointments = 0`,
   RIDER: 'vehicle_number = NULL',
 };
 
@@ -180,6 +270,9 @@ const eraseAccount = async (run, userId) => {
     [DELETED_NAME, userId]
   );
 
+  const legalRequestsClosed = await eraseLegalAppointments(run, userId);
+  await eraseLegalCases(run, userId);
+
   // Ratings stay in the provider's average; the written text goes.
   await run('UPDATE reviews SET comment = NULL WHERE reviewer_user_id = ?', [userId]);
 
@@ -205,6 +298,11 @@ const eraseAccount = async (run, userId) => {
   await run(`DELETE FROM provider_documents WHERE ${ownProvider}`, [userId]);
   await run(`DELETE FROM provider_working_hours WHERE ${ownProvider}`, [userId]);
   await run(`DELETE FROM service_booking_locations WHERE booking_id IN (SELECT b.id FROM service_bookings b WHERE b.${ownProvider})`, [userId]);
+  const ownAdvocate = 'advocate_id IN (SELECT p.id FROM advocate_profiles p WHERE p.user_id = ?)';
+  await run(`DELETE FROM advocate_documents WHERE ${ownAdvocate}`, [userId]);
+  await run(`DELETE FROM advocate_practice_areas WHERE ${ownAdvocate}`, [userId]);
+  await run(`DELETE FROM advocate_availability WHERE ${ownAdvocate}`, [userId]);
+  await run(`DELETE FROM advocate_time_off WHERE ${ownAdvocate}`, [userId]);
   for (const [roleKey, erase] of Object.entries(PROFILE_ERASE)) {
     const { table, statusColumn, suspendedValue } = PROFILE_ROLES[roleKey];
     await run(`UPDATE ${table} SET ${statusColumn} = ?, ${erase} WHERE user_id = ?`, [suspendedValue, userId]);
@@ -221,6 +319,7 @@ const eraseAccount = async (run, userId) => {
   return {
     bookingsCancelled,
     bookingRequestsRejected,
+    legalRequestsClosed,
     jobsClosed: jobs.affectedRows,
     applicationsWithdrawn: applications.affectedRows,
   };
@@ -233,7 +332,16 @@ const storedFiles = async (run, userId, storage) => {
     'SELECT d.document_url FROM provider_documents d JOIN provider_profiles p ON p.id = d.provider_id WHERE p.user_id = ?',
     [userId]
   );
-  return [ownAvatarKey(storage, { publicId: user.public_id, avatarUrl: user.avatar_url }), ...documents.map((d) => d.document_url)].filter(Boolean);
+  // FOR UPDATE: an upload that is being saved right now cannot be missed.
+  const legal = await run(
+    'SELECT d.storage_key FROM advocate_profiles p JOIN advocate_documents d ON d.advocate_id = p.id WHERE p.user_id = ? FOR UPDATE',
+    [userId]
+  );
+  return [
+    ownAvatarKey(storage, { publicId: user.public_id, avatarUrl: user.avatar_url }),
+    ...documents.map((d) => d.document_url),
+    ...legal.map((d) => d.storage_key),
+  ].filter(Boolean);
 };
 
 const deleteAccount = async ({ userId, confirmation, req }, deps = {}) => {

@@ -237,6 +237,15 @@ const createRateLimiters = (rl = config.rateLimit, { store } = {}) => {
     code: 'ACCOUNT_DELETE_RATE_LIMITED',
   });
 
+  // 5c. Uploads of Legal documents (verification, cases, appointments), per signed-in user, in addition to the general limit.
+  const legalUploadLimiter = b({
+    name: 'legal-upload',
+    windowMs: rl.legalUploadWindowMs,
+    limit: rl.legalUploadMax,
+    keyGenerator: (req) => `user:${req.auth.userPublicId}`,
+    message: 'Too many document uploads. Please wait and try again.',
+  });
+
   // 6. Signed-in admin panel requests: 600 / 15 min per admin (configurable).
   //    Requests without a verified admin token were already counted by the global
   //    limiter, so they are skipped here.
@@ -348,6 +357,7 @@ const createRateLimiters = (rl = config.rateLimit, { store } = {}) => {
     googleLoginLimiter,
     changePasswordLimiter,
     deleteAccountLimiter,
+    legalUploadLimiter,
     adminApiLimiter,
     filesLimiter,
     discoveryLimiter: dedicated.discovery,

@@ -80,7 +80,7 @@ async function readJson(response) {
 }
 
 /** One HTTP round trip, no authentication logic. */
-async function send(path, { method = "GET", body, query, headers, signal } = {}) {
+async function send(path, { method = "GET", body, query, headers, signal, download = false } = {}) {
   const isFile = body instanceof Blob; // an upload: the body is the file itself
   const init = {
     method,
@@ -105,6 +105,8 @@ async function send(path, { method = "GET", body, query, headers, signal } = {})
     if (err?.name === "AbortError") throw err;
     throw new ApiRequestError({ status: 0, code: "NETWORK_ERROR", message: NETWORK_ERROR_MESSAGE });
   }
+
+  if (download && response.ok) return response.blob(); // errors still come as JSON
 
   const payload = await readJson(response);
 
@@ -192,6 +194,7 @@ function reportIfSessionEnded(err) {
  * @param {Record<string, any>} [options.query] query-string parameters
  * @param {Record<string, string>} [options.headers] extra headers
  * @param {AbortSignal} [options.signal] cancels the request (TanStack Query passes one)
+ * @param {boolean} [options.download] the answer is a file: resolves to a Blob
  * @param {boolean} [options.auth] send the admin access token (default false)
  * @returns {Promise<T>}
  */

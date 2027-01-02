@@ -5,6 +5,7 @@ const { checkConnection, closePool, describeDbError } = require('./src/config/da
 const { closeRedis } = require('./src/config/redis');
 const { disconnectPrisma } = require('./src/config/prisma');
 const { startBookingJobs } = require('./src/services/bookingJobs.service');
+const { startLegalJobs } = require('./src/services/legal/legalJobs.service');
 
 let app;
 try {
@@ -19,10 +20,12 @@ try {
 }
 
 let stopBookingJobs = () => {};
+let stopLegalJobs = () => {};
 const server = app.listen(config.port, async () => {
   console.log(`[server] PARA BANDHU SEVA API listening on http://localhost:${config.port} (${config.nodeEnv})`);
 
   stopBookingJobs = startBookingJobs(); // closes unanswered requests, sends reminders
+  stopLegalJobs = startLegalJobs(); // the same for legal appointments
 
   // Check the database once at startup. The API keeps running even if this
   // fails, so /api/health/db can still report the problem.
@@ -51,6 +54,7 @@ const shutdown = (signal) => {
   shuttingDown = true;
   console.log(`[server] ${signal} received, shutting down...`);
   stopBookingJobs();
+  stopLegalJobs();
   server.close(async () => {
     try {
       await closePool();

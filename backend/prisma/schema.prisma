@@ -102,6 +102,8 @@ model AdminUser {
   platformSettingsUpdated PlatformSetting[]
   jobsCreated             Job[]
   govtJobNoticesCreated   GovtJobNotice[]
+  advocateDocsReviewed    AdvocateDocument[]
+  legalComplaintsHandled  LegalComplaint[]
   user                    User              @relation(fields: [userId], references: [id], onUpdate: Restrict, map: "fk_admin_users_user")
 
   @@map("admin_users")
@@ -128,23 +130,72 @@ model Advertisement {
 }
 
 /// @check chk_advocate_appointment_fee: `fee` >= 0
+/// @check chk_advocate_appointment_time: `ends_at` is null or `ends_at` > `appointment_at`
 model AdvocateAppointment {
-  id               BigInt                              @id @default(autoincrement()) @db.UnsignedBigInt
-  appointmentCode  String                              @unique(map: "appointment_code") @map("appointment_code") @db.VarChar(32)
-  advocateId       BigInt                              @map("advocate_id") @db.UnsignedBigInt
-  clientId         BigInt                              @map("client_id") @db.UnsignedBigInt
-  appointmentAt    DateTime                            @map("appointment_at")
-  consultationType AdvocateAppointmentConsultationType @default(IN_PERSON) @map("consultation_type")
-  fee              Decimal                             @db.Decimal(12, 2)
-  status           AdvocateAppointmentStatus           @default(PENDING)
-  clientNote       String?                             @map("client_note") @db.Text
-  createdAt        DateTime                            @default(now()) @map("created_at")
-  advocate         AdvocateProfile                     @relation(fields: [advocateId], references: [id], onUpdate: Restrict, map: "fk_advocate_appointments_advocate")
-  client           User                                @relation(fields: [clientId], references: [id], onUpdate: Restrict, map: "fk_advocate_appointments_client")
+  id                  BigInt                              @id @default(autoincrement()) @db.UnsignedBigInt
+  appointmentCode     String                              @unique(map: "appointment_code") @map("appointment_code") @db.VarChar(32)
+  advocateId          BigInt                              @map("advocate_id") @db.UnsignedBigInt
+  clientId            BigInt                              @map("client_id") @db.UnsignedBigInt
+  appointmentAt       DateTime                            @map("appointment_at")
+  consultationType    AdvocateAppointmentConsultationType @default(IN_PERSON) @map("consultation_type")
+  fee                 Decimal                             @db.Decimal(12, 2)
+  status              AdvocateAppointmentStatus           @default(PENDING)
+  clientNote          String?                             @map("client_note") @db.Text
+  createdAt           DateTime                            @default(now()) @map("created_at")
+  practiceAreaId      BigInt?                             @map("practice_area_id") @db.UnsignedBigInt
+  /// OFFICE | EXTERNAL_LINK | PHONE (validated in code; later in-app modes add values here)
+  consultationChannel String?                             @map("consultation_channel") @db.VarChar(30)
+  /// Start plus slot length. The service always sets it.
+  endsAt              DateTime?                           @map("ends_at")
+  /// Equals appointment_at while the slot is held; NULL after a cancellation (double-booking key).
+  activeSlotAt        DateTime?                           @map("active_slot_at")
+  currency            String                              @default("INR") @db.Char(3)
+  idempotencyKey      String?                             @map("idempotency_key") @db.VarChar(64)
+  statusReason        String?                             @map("status_reason") @db.VarChar(500)
+  cancelledBy         AdvocateAppointmentCancelledBy?     @map("cancelled_by")
+  respondedAt         DateTime?                           @map("responded_at")
+  cancelledAt         DateTime?                           @map("cancelled_at")
+  completedAt         DateTime?                           @map("completed_at")
+  consentVersion      String?                             @map("consent_version") @db.VarChar(20)
+  consentedAt         DateTime?                           @map("consented_at")
+  /// @onUpdate CURRENT_TIMESTAMP
+  updatedAt           DateTime                            @default(now()) @map("updated_at")
+  advocate            AdvocateProfile                     @relation(fields: [advocateId], references: [id], onUpdate: Restrict, map: "fk_advocate_appointments_advocate")
+  client              User                                @relation(fields: [clientId], references: [id], onUpdate: Restrict, map: "fk_advocate_appointments_client")
+  practiceArea        LegalPracticeArea?                  @relation(fields: [practiceAreaId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_advocate_appointments_practice_area")
+  events              AdvocateAppointmentEvent[]
+  consultation        AdvocateConsultation?
+  cases               LegalCase[]
+  documents           LegalDocument[]
+  complaints          LegalComplaint[]
 
+  @@unique([advocateId, activeSlotAt], map: "uq_advocate_appointments_slot")
+  @@unique([clientId, idempotencyKey], map: "uq_advocate_appointments_idempotency")
+  @@index([practiceAreaId], map: "fk_advocate_appointments_practice_area")
   @@index([clientId, appointmentAt], map: "idx_advocate_appointments_client")
   @@index([advocateId, appointmentAt, status], map: "idx_advocate_appointments_schedule")
   @@map("advocate_appointments")
+}
+
+/// Append-only history of an appointment.
+model AdvocateAppointmentEvent {
+  id            BigInt                     @id @default(autoincrement()) @db.UnsignedBigInt
+  appointmentId BigInt                     @map("appointment_id") @db.UnsignedBigInt
+  /// CREATED | CONFIRMED | CANCELLED | COMPLETED | NO_SHOW | DETAILS_UPDATED | REMINDED (validated in code)
+  eventType     String                     @map("event_type") @db.VarChar(40)
+  fromStatus    AdvocateAppointmentStatus? @map("from_status")
+  toStatus      AdvocateAppointmentStatus  @map("to_status")
+  actorUserId   BigInt?                    @map("actor_user_id") @db.UnsignedBigInt
+  /// CLIENT | ADVOCATE | ADMIN | SYSTEM
+  actorRole     String                     @map("actor_role") @db.VarChar(30)
+  reason        String?                    @db.VarChar(500)
+  createdAt     DateTime                   @default(now()) @map("created_at")
+  appointment   AdvocateAppointment        @relation(fields: [appointmentId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_advocate_appointment_events_appointment")
+  actorUser     User?                      @relation(fields: [actorUserId], references: [id], onDelete: SetNull, onUpdate: Restrict, map: "fk_advocate_appointment_events_actor")
+
+  @@index([appointmentId, createdAt], map: "idx_advocate_appointment_events_appointment")
+  @@index([actorUserId], map: "fk_advocate_appointment_events_actor")
+  @@map("advocate_appointment_events")
 }
 
 /// @check chk_advocate_slot: `slot_minutes` > 0
@@ -160,26 +211,124 @@ model AdvocateAvailability {
   isActive    Boolean         @default(true) @map("is_active")
   advocate    AdvocateProfile @relation(fields: [advocateId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_advocate_availability_advocate")
 
+  @@unique([advocateId, weekday, startTime], map: "uq_advocate_availability_start")
   @@index([advocateId, weekday, isActive], map: "idx_advocate_availability")
   @@map("advocate_availability")
 }
 
+/// Meeting details and notes of one appointment. privateNote is for the advocate only.
+/// A later in-app consultation adds its own session table that points to the appointment.
+model AdvocateConsultation {
+  id              BigInt              @id @default(autoincrement()) @db.UnsignedBigInt
+  appointmentId   BigInt              @unique(map: "uq_advocate_consultations_appointment") @map("appointment_id") @db.UnsignedBigInt
+  meetingUrl      String?             @map("meeting_url") @db.VarChar(500)
+  joiningNote     String?             @map("joining_note") @db.VarChar(500)
+  addressSnapshot String?             @map("address_snapshot") @db.VarChar(500)
+  sharedSummary   String?             @map("shared_summary") @db.Text
+  nextSteps       String?             @map("next_steps") @db.Text
+  sharedAt        DateTime?           @map("shared_at")
+  privateNote     String?             @map("private_note") @db.Text
+  createdAt       DateTime            @default(now()) @map("created_at")
+  /// @onUpdate CURRENT_TIMESTAMP
+  updatedAt       DateTime            @default(now()) @map("updated_at")
+  appointment     AdvocateAppointment @relation(fields: [appointmentId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_advocate_consultations_appointment")
+
+  @@map("advocate_consultations")
+}
+
+/// Verification documents. The file is encrypted in private storage; storageKey is never returned.
+model AdvocateDocument {
+  id                BigInt                 @id @default(autoincrement()) @db.UnsignedBigInt
+  publicId          String                 @unique(map: "uq_advocate_documents_public_id") @map("public_id") @db.Char(36)
+  advocateId        BigInt                 @map("advocate_id") @db.UnsignedBigInt
+  /// BAR_COUNCIL_ID | ID_PROOF (validated in code)
+  documentType      String                 @map("document_type") @db.VarChar(40)
+  storageKey        String                 @map("storage_key") @db.VarChar(255)
+  mimeType          String                 @map("mime_type") @db.VarChar(60)
+  sizeBytes         Int                    @map("size_bytes") @db.UnsignedInt
+  sha256            String                 @db.Char(64)
+  keyVersion        Int                    @map("key_version") @db.UnsignedSmallInt
+  iv                Bytes                  @db.Binary(12)
+  authTag           Bytes                  @map("auth_tag") @db.Binary(16)
+  scannedAt         DateTime               @map("scanned_at")
+  scanEngine        String                 @map("scan_engine") @db.VarChar(80)
+  status            AdvocateDocumentStatus @default(PENDING)
+  reviewNote        String?                @map("review_note") @db.VarChar(500)
+  reviewedByAdminId BigInt?                @map("reviewed_by_admin_id") @db.UnsignedBigInt
+  reviewedAt        DateTime?              @map("reviewed_at")
+  createdAt         DateTime               @default(now()) @map("created_at")
+  advocate          AdvocateProfile        @relation(fields: [advocateId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_advocate_documents_advocate")
+  reviewedByAdmin   AdminUser?             @relation(fields: [reviewedByAdminId], references: [id], onDelete: SetNull, onUpdate: Restrict, map: "fk_advocate_documents_reviewer")
+
+  @@unique([advocateId, documentType], map: "uq_advocate_documents_type")
+  @@index([status, createdAt], map: "idx_advocate_documents_status")
+  @@index([reviewedByAdminId], map: "fk_advocate_documents_reviewer")
+  @@map("advocate_documents")
+}
+
+model AdvocatePracticeArea {
+  advocateId     BigInt            @map("advocate_id") @db.UnsignedBigInt
+  practiceAreaId BigInt            @map("practice_area_id") @db.UnsignedBigInt
+  advocate       AdvocateProfile   @relation(fields: [advocateId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_advocate_practice_areas_advocate")
+  practiceArea   LegalPracticeArea @relation(fields: [practiceAreaId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_advocate_practice_areas_area")
+
+  @@id([advocateId, practiceAreaId])
+  @@index([practiceAreaId, advocateId], map: "idx_advocate_practice_areas_area")
+  @@map("advocate_practice_areas")
+}
+
 /// @check chk_advocate_fee: `consultation_fee` >= 0
 model AdvocateProfile {
-  id                   BigInt                            @id @default(autoincrement()) @db.UnsignedBigInt
-  userId               BigInt                            @unique(map: "user_id") @map("user_id") @db.UnsignedBigInt
-  practiceArea         String                            @map("practice_area") @db.VarChar(180)
-  qualification        String?                           @db.VarChar(255)
-  barRegistrationNo    String                            @unique(map: "bar_registration_no") @map("bar_registration_no") @db.VarChar(120)
-  courtName            String?                           @map("court_name") @db.VarChar(180)
-  consultationFee      Decimal                           @default(0.00) @map("consultation_fee") @db.Decimal(12, 2)
-  verificationStatus   AdvocateProfileVerificationStatus @default(PENDING) @map("verification_status")
-  createdAt            DateTime                          @default(now()) @map("created_at")
-  advocateAppointments AdvocateAppointment[]
-  advocateAvailability AdvocateAvailability[]
-  user                 User                              @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_advocate_profiles_user")
+  id                    BigInt                            @id @default(autoincrement()) @db.UnsignedBigInt
+  userId                BigInt                            @unique(map: "user_id") @map("user_id") @db.UnsignedBigInt
+  practiceArea          String                            @map("practice_area") @db.VarChar(180)
+  qualification         String?                           @db.VarChar(255)
+  barRegistrationNo     String                            @unique(map: "bar_registration_no") @map("bar_registration_no") @db.VarChar(120)
+  courtName             String?                           @map("court_name") @db.VarChar(180)
+  consultationFee       Decimal                           @default(0.00) @map("consultation_fee") @db.Decimal(12, 2)
+  verificationStatus    AdvocateProfileVerificationStatus @default(PENDING) @map("verification_status")
+  createdAt             DateTime                          @default(now()) @map("created_at")
+  stateBarCouncil       String?                           @map("state_bar_council") @db.VarChar(120)
+  enrolledOn            DateTime?                         @map("enrolled_on") @db.Date
+  /// Language codes, for example ["bn","en"].
+  /// @json
+  languages             String?                           @db.LongText
+  officeAddress         String?                           @map("office_address") @db.VarChar(500)
+  city                  String?                           @db.VarChar(120)
+  district              String?                           @db.VarChar(120)
+  state                 String?                           @db.VarChar(120)
+  postalCode            String?                           @map("postal_code") @db.VarChar(12)
+  offersInPerson        Boolean                           @default(false) @map("offers_in_person")
+  offersOnline          Boolean                           @default(false) @map("offers_online")
+  offersPhone           Boolean                           @default(false) @map("offers_phone")
+  acceptingAppointments Boolean                           @default(true) @map("accepting_appointments")
+  verifiedAt            DateTime?                         @map("verified_at")
+  /// @onUpdate CURRENT_TIMESTAMP
+  updatedAt             DateTime                          @default(now()) @map("updated_at")
+  advocateAppointments  AdvocateAppointment[]
+  advocateAvailability  AdvocateAvailability[]
+  practiceAreas         AdvocatePracticeArea[]
+  documents             AdvocateDocument[]
+  timeOff               AdvocateTimeOff[]
+  cases                 LegalCase[]
+  user                  User                              @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_advocate_profiles_user")
 
+  @@index([verificationStatus, acceptingAppointments, city], map: "idx_advocate_profiles_search")
   @@map("advocate_profiles")
+}
+
+/// Leave of an advocate.
+/// @check chk_advocate_time_off_period: `ends_at` > `starts_at`
+model AdvocateTimeOff {
+  id         BigInt          @id @default(autoincrement()) @db.UnsignedBigInt
+  advocateId BigInt          @map("advocate_id") @db.UnsignedBigInt
+  startsAt   DateTime        @map("starts_at")
+  endsAt     DateTime        @map("ends_at")
+  createdAt  DateTime        @default(now()) @map("created_at")
+  advocate   AdvocateProfile @relation(fields: [advocateId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_advocate_time_off_advocate")
+
+  @@index([advocateId, startsAt, endsAt], map: "idx_advocate_time_off_period")
+  @@map("advocate_time_off")
 }
 
 model AuthSession {
@@ -646,6 +795,209 @@ model LedgerTransaction {
 
   @@unique([sourceType, sourceId], map: "uq_ledger_source")
   @@map("ledger_transactions")
+}
+
+/// Private workspace of one client and one advocate. Admins have no access to its content.
+model LegalCase {
+  id                  BigInt              @id @default(autoincrement()) @db.UnsignedBigInt
+  caseCode            String              @unique(map: "uq_legal_cases_code") @map("case_code") @db.VarChar(32)
+  clientId            BigInt              @map("client_id") @db.UnsignedBigInt
+  advocateId          BigInt              @map("advocate_id") @db.UnsignedBigInt
+  sourceAppointmentId BigInt              @map("source_appointment_id") @db.UnsignedBigInt
+  practiceAreaId      BigInt?             @map("practice_area_id") @db.UnsignedBigInt
+  title               String              @db.VarChar(180)
+  description         String?             @db.Text
+  courtName           String?             @map("court_name") @db.VarChar(180)
+  courtCaseNo         String?             @map("court_case_no") @db.VarChar(80)
+  cnrNumber           String?             @map("cnr_number") @db.Char(16)
+  status              LegalCaseStatus     @default(PROPOSED)
+  /// COURT_CASE | LEGAL_NOTICE | DOCUMENT_WORK | ADVICE | SETTLEMENT | OTHER (validated in code)
+  caseType            String              @default("OTHER") @map("case_type") @db.VarChar(30)
+  closingNote         String?             @map("closing_note") @db.Text
+  consentVersion      String?             @map("consent_version") @db.VarChar(20)
+  acceptedAt          DateTime?           @map("accepted_at")
+  closedAt            DateTime?           @map("closed_at")
+  purgeAfter          DateTime?           @map("purge_after") @db.Date
+  createdAt           DateTime            @default(now()) @map("created_at")
+  /// @onUpdate CURRENT_TIMESTAMP
+  updatedAt           DateTime            @default(now()) @map("updated_at")
+  client              User                @relation(fields: [clientId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_legal_cases_client")
+  advocate            AdvocateProfile     @relation(fields: [advocateId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_legal_cases_advocate")
+  sourceAppointment   AdvocateAppointment @relation(fields: [sourceAppointmentId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_legal_cases_appointment")
+  practiceArea        LegalPracticeArea?  @relation(fields: [practiceAreaId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_legal_cases_practice_area")
+  hearings            LegalCaseHearing[]
+  notes               LegalCaseNote[]
+  events              LegalCaseEvent[]
+  documents           LegalDocument[]
+  complaints          LegalComplaint[]
+
+  @@index([clientId, status, updatedAt], map: "idx_legal_cases_client")
+  @@index([advocateId, status, updatedAt], map: "idx_legal_cases_advocate")
+  @@index([status, purgeAfter], map: "idx_legal_cases_purge")
+  @@index([sourceAppointmentId], map: "fk_legal_cases_appointment")
+  @@index([practiceAreaId], map: "fk_legal_cases_practice_area")
+  @@map("legal_cases")
+}
+
+/// Append-only history of a case. Private notes and private documents are never recorded here.
+model LegalCaseEvent {
+  id          BigInt           @id @default(autoincrement()) @db.UnsignedBigInt
+  caseId      BigInt           @map("case_id") @db.UnsignedBigInt
+  eventType   String           @map("event_type") @db.VarChar(40)
+  fromStatus  LegalCaseStatus? @map("from_status")
+  toStatus    LegalCaseStatus  @map("to_status")
+  actorUserId BigInt?          @map("actor_user_id") @db.UnsignedBigInt
+  /// CLIENT | ADVOCATE | SYSTEM
+  actorRole   String           @map("actor_role") @db.VarChar(30)
+  reason      String?          @db.VarChar(500)
+  createdAt   DateTime         @default(now()) @map("created_at")
+  legalCase   LegalCase        @relation(fields: [caseId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_legal_case_events_case")
+  actorUser   User?            @relation(fields: [actorUserId], references: [id], onDelete: SetNull, onUpdate: Restrict, map: "fk_legal_case_events_actor")
+
+  @@index([caseId, createdAt], map: "idx_legal_case_events_case")
+  @@index([actorUserId], map: "fk_legal_case_events_actor")
+  @@map("legal_case_events")
+}
+
+model LegalCaseHearing {
+  id         BigInt                 @id @default(autoincrement()) @db.UnsignedBigInt
+  caseId     BigInt                 @map("case_id") @db.UnsignedBigInt
+  hearingAt  DateTime               @map("hearing_at")
+  purpose    String?                @db.VarChar(255)
+  courtRoom  String?                @map("court_room") @db.VarChar(120)
+  status     LegalCaseHearingStatus @default(SCHEDULED)
+  result     String?                @db.Text
+  remindedAt DateTime?              @map("reminded_at")
+  createdAt  DateTime               @default(now()) @map("created_at")
+  /// @onUpdate CURRENT_TIMESTAMP
+  updatedAt  DateTime               @default(now()) @map("updated_at")
+  legalCase  LegalCase              @relation(fields: [caseId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_legal_case_hearings_case")
+
+  @@index([caseId, hearingAt], map: "idx_legal_case_hearings_case")
+  @@index([status, hearingAt], map: "idx_legal_case_hearings_status")
+  @@map("legal_case_hearings")
+}
+
+/// PRIVATE notes are for their author only. body is emptied when a note is deleted.
+model LegalCaseNote {
+  id           BigInt                 @id @default(autoincrement()) @db.UnsignedBigInt
+  caseId       BigInt                 @map("case_id") @db.UnsignedBigInt
+  authorUserId BigInt                 @map("author_user_id") @db.UnsignedBigInt
+  visibility   LegalContentVisibility
+  body         String?                @db.Text
+  createdAt    DateTime               @default(now()) @map("created_at")
+  /// @onUpdate CURRENT_TIMESTAMP
+  updatedAt    DateTime               @default(now()) @map("updated_at")
+  deletedAt    DateTime?              @map("deleted_at")
+  legalCase    LegalCase              @relation(fields: [caseId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_legal_case_notes_case")
+  authorUser   User                   @relation(fields: [authorUserId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_legal_case_notes_author")
+
+  @@index([caseId, createdAt], map: "idx_legal_case_notes_case")
+  @@index([authorUserId], map: "fk_legal_case_notes_author")
+  @@map("legal_case_notes")
+}
+
+/// The service requires an appointment or a case.
+model LegalComplaint {
+  id               BigInt                 @id @default(autoincrement()) @db.UnsignedBigInt
+  complaintCode    String                 @unique(map: "uq_legal_complaints_code") @map("complaint_code") @db.VarChar(32)
+  complainantId    BigInt                 @map("complainant_id") @db.UnsignedBigInt
+  appointmentId    BigInt?                @map("appointment_id") @db.UnsignedBigInt
+  caseId           BigInt?                @map("case_id") @db.UnsignedBigInt
+  category         LegalComplaintCategory
+  description      String                 @db.Text
+  status           LegalComplaintStatus   @default(OPEN)
+  resolutionNote   String?                @map("resolution_note") @db.Text
+  handledByAdminId BigInt?                @map("handled_by_admin_id") @db.UnsignedBigInt
+  createdAt        DateTime               @default(now()) @map("created_at")
+  /// @onUpdate CURRENT_TIMESTAMP
+  updatedAt        DateTime               @default(now()) @map("updated_at")
+  closedAt         DateTime?              @map("closed_at")
+  complainant      User                   @relation(fields: [complainantId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_legal_complaints_complainant")
+  appointment      AdvocateAppointment?   @relation(fields: [appointmentId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_legal_complaints_appointment")
+  legalCase        LegalCase?             @relation(fields: [caseId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_legal_complaints_case")
+  handledByAdmin   AdminUser?             @relation(fields: [handledByAdminId], references: [id], onDelete: SetNull, onUpdate: Restrict, map: "fk_legal_complaints_admin")
+
+  @@index([status, createdAt], map: "idx_legal_complaints_status")
+  @@index([complainantId, createdAt], map: "idx_legal_complaints_complainant")
+  @@index([appointmentId], map: "fk_legal_complaints_appointment")
+  @@index([caseId], map: "fk_legal_complaints_case")
+  @@index([handledByAdminId], map: "fk_legal_complaints_admin")
+  @@map("legal_complaints")
+}
+
+/// A file of exactly one appointment OR one case (enforced by the service). The file is
+/// encrypted in private storage; storageKey is never returned. PRIVATE: the uploader only.
+model LegalDocument {
+  id            BigInt                   @id @default(autoincrement()) @db.UnsignedBigInt
+  publicId      String                   @unique(map: "uq_legal_documents_public_id") @map("public_id") @db.Char(36)
+  appointmentId BigInt?                  @map("appointment_id") @db.UnsignedBigInt
+  caseId        BigInt?                  @map("case_id") @db.UnsignedBigInt
+  uploadedBy    BigInt                   @map("uploaded_by") @db.UnsignedBigInt
+  category      LegalDocumentCategory
+  visibility    LegalContentVisibility
+  title         String                   @db.VarChar(180)
+  storageKey    String                   @map("storage_key") @db.VarChar(255)
+  mimeType      String                   @map("mime_type") @db.VarChar(60)
+  sizeBytes     Int                      @map("size_bytes") @db.UnsignedInt
+  sha256        String                   @db.Char(64)
+  keyVersion    Int                      @map("key_version") @db.UnsignedSmallInt
+  iv            Bytes                    @db.Binary(12)
+  authTag       Bytes                    @map("auth_tag") @db.Binary(16)
+  scannedAt     DateTime                 @map("scanned_at")
+  scanEngine    String                   @map("scan_engine") @db.VarChar(80)
+  createdAt     DateTime                 @default(now()) @map("created_at")
+  deletedAt     DateTime?                @map("deleted_at")
+  /// When the background job removed the stored file of a deleted document.
+  fileRemovedAt DateTime?                @map("file_removed_at")
+  /// The same for all versions of one document. The service always sets it.
+  documentGroup String?                  @map("document_group") @db.Char(36)
+  versionNo     Int                      @default(1) @map("version_no") @db.UnsignedSmallInt
+  appointment   AdvocateAppointment?     @relation(fields: [appointmentId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_legal_documents_appointment")
+  legalCase     LegalCase?               @relation(fields: [caseId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_legal_documents_case")
+  uploader      User                     @relation(fields: [uploadedBy], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "fk_legal_documents_uploader")
+  accessLogs    LegalDocumentAccessLog[]
+
+  @@unique([documentGroup, versionNo], map: "uq_legal_documents_version")
+  @@index([caseId, deletedAt, createdAt], map: "idx_legal_documents_case")
+  @@index([appointmentId, deletedAt], map: "idx_legal_documents_appointment")
+  @@index([fileRemovedAt, deletedAt], map: "idx_legal_documents_cleanup")
+  @@index([uploadedBy], map: "fk_legal_documents_uploader")
+  @@map("legal_documents")
+}
+
+model LegalDocumentAccessLog {
+  id         BigInt                    @id @default(autoincrement()) @db.UnsignedBigInt
+  documentId BigInt                    @map("document_id") @db.UnsignedBigInt
+  userId     BigInt?                   @map("user_id") @db.UnsignedBigInt
+  action     LegalDocumentAccessAction
+  ipAddress  String?                   @map("ip_address") @db.VarChar(45)
+  createdAt  DateTime                  @default(now()) @map("created_at")
+  document   LegalDocument             @relation(fields: [documentId], references: [id], onDelete: Cascade, onUpdate: Restrict, map: "fk_legal_document_access_document")
+  user       User?                     @relation(fields: [userId], references: [id], onDelete: SetNull, onUpdate: Restrict, map: "fk_legal_document_access_user")
+
+  @@index([documentId, createdAt], map: "idx_legal_document_access_document")
+  @@index([userId], map: "fk_legal_document_access_user")
+  @@map("legal_document_access_logs")
+}
+
+/// Fixed list managed by the admin. Areas in use are switched off, not deleted.
+model LegalPracticeArea {
+  id           BigInt                 @id @default(autoincrement()) @db.UnsignedBigInt
+  areaKey      String                 @unique(map: "uq_legal_practice_areas_key") @map("area_key") @db.VarChar(60)
+  name         String                 @db.VarChar(120)
+  description  String?                @db.VarChar(500)
+  sortOrder    Int                    @default(0) @map("sort_order")
+  isActive     Boolean                @default(true) @map("is_active")
+  createdAt    DateTime               @default(now()) @map("created_at")
+  /// @onUpdate CURRENT_TIMESTAMP
+  updatedAt    DateTime               @default(now()) @map("updated_at")
+  advocates    AdvocatePracticeArea[]
+  appointments AdvocateAppointment[]
+  cases        LegalCase[]
+
+  @@index([isActive, sortOrder], map: "idx_legal_practice_areas_active")
+  @@map("legal_practice_areas")
 }
 
 model MessageAttachment {
@@ -1692,6 +2044,13 @@ model User {
   userRoles                  UserRole[]
   userVerifications          UserVerification[]
   wallets                    Wallet[]
+  advocateAppointmentEvents  AdvocateAppointmentEvent[]
+  legalCases                 LegalCase[]
+  legalCaseNotes             LegalCaseNote[]
+  legalCaseEvents            LegalCaseEvent[]
+  legalDocuments             LegalDocument[]
+  legalDocumentAccessLogs    LegalDocumentAccessLog[]
+  legalComplaints            LegalComplaint[]
 
   @@index([fullName], map: "idx_users_name")
   @@index([status, createdAt], map: "idx_users_status_created")
@@ -2179,5 +2538,71 @@ enum JobStatus {
   PENDING_APPROVAL
   PUBLISHED
   CLOSED
+  REJECTED
+}
+
+enum AdvocateAppointmentCancelledBy {
+  CLIENT
+  ADVOCATE
+  ADMIN
+  SYSTEM
+}
+
+enum AdvocateDocumentStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum LegalCaseStatus {
+  PROPOSED
+  ACTIVE
+  ON_HOLD
+  CLOSED
+  DECLINED
+  WITHDRAWN
+}
+
+enum LegalCaseHearingStatus {
+  SCHEDULED
+  COMPLETED
+  ADJOURNED
+  CANCELLED
+}
+
+enum LegalContentVisibility {
+  SHARED
+  PRIVATE
+}
+
+enum LegalDocumentCategory {
+  IDENTITY
+  EVIDENCE
+  COURT_ORDER
+  PETITION
+  AGREEMENT
+  NOTICE
+  OTHER
+}
+
+enum LegalDocumentAccessAction {
+  UPLOAD
+  VIEW
+  DELETE
+}
+
+enum LegalComplaintCategory {
+  NO_SHOW
+  CONDUCT
+  FEE
+  PRIVACY
+  FALSE_PROFILE
+  OTHER
+}
+
+enum LegalComplaintStatus {
+  OPEN
+  IN_REVIEW
+  RESOLVED
   REJECTED
 }

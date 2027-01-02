@@ -6,6 +6,8 @@ const { PROFILE_ROLES } = require('../../constants/rolePolicy');
 const { writeAuditLog } = require('../audit.service');
 const providerApplication = require('../providerApplication.service');
 const { getProviderCoverageSettings } = require('../providerCoverage/settingsStore');
+const advocateApproval = require('../legal/advocateApproval.service');
+const legalNotification = require('../legal/legalNotification.service');
 
 const PROFILE_ROLE_KEYS = Object.keys(PROFILE_ROLES);
 
@@ -151,13 +153,18 @@ const TRANSITIONS = {
   SUSPEND: { from: ['APPROVED'], to: (role) => role.suspendedValue, action: 'ROLE_SUSPENDED' },
 };
 
-const decide = async ({ admin, userPublicId, roleKey, decision, note, req }, deps = {}) => {
+// barCouncilChecked: needed to approve an ADVOCATE (the admin checked the State Bar Council).
+const decide = async ({ admin, userPublicId, roleKey, decision, note, barCouncilChecked, req }, deps = {}) => {
   const rule = TRANSITIONS[decision];
   const isProviderApproval = decision === 'APPROVE' && roleKey === providerApplication.SERVICE_PROVIDER;
+  const isAdvocateApproval = decision === 'APPROVE' && roleKey === advocateApproval.ADVOCATE;
   // Phase 6.9: approval uses the CURRENT Admin coverage limits (fresh, not cached), so a
   // just-lowered maximum applies. Read before the transaction (separate connection).
   const coverageSettings = isProviderApproval ? (await getProviderCoverageSettings({ ...deps, fresh: true })).settings : null;
-  return (deps.withTransaction || withTransaction)(async (conn) => {
+  const isAdvocateSuspension = decision === 'SUSPEND' && roleKey === advocateApproval.ADVOCATE;
+  let decidedUserId;
+  let cancelled = [];
+  const result = await (deps.withTransaction || withTransaction)(async (conn) => {
     const { row, role } = await loadRequest(conn, userPublicId, roleKey, true);
     if (!rule.from.includes(row.status)) {
       throw new ApiError(409, `Cannot ${decision.toLowerCase()} a request whose status is ${row.status}`, undefined, 'INVALID_STATUS_TRANSITION');
@@ -165,6 +172,7 @@ const decide = async ({ admin, userPublicId, roleKey, decision, note, req }, dep
     // A saved radius above the current maximum refuses (re-)approval before anything
     // changes; the radius is never reduced or overwritten here.
     if (isProviderApproval) await providerApplication.assertRadiiWithinMaximum(conn, row.profile_id, coverageSettings);
+    if (isAdvocateApproval) await advocateApproval.assertReadyForApproval(conn, row.profile_id, { barCouncilChecked });
 
     const newStatus = rule.to(role);
     await conn.execute(`UPDATE ${role.table} SET ${role.statusColumn} = ? WHERE id = ?`, [newStatus, row.profile_id]);
@@ -179,7 +187,10 @@ const decide = async ({ admin, userPublicId, roleKey, decision, note, req }, dep
       if (isProviderApproval) {
         await providerApplication.syncApprovedProviderListings(conn, row.profile_id, { coverageSettings });
       }
+      if (isAdvocateApproval) await advocateApproval.markVerified(conn, row.profile_id);
     }
+
+    if (isAdvocateSuspension) cancelled = await advocateApproval.cancelOpenAppointments(conn, row.profile_id);
 
     await writeAuditLog({
       conn,
@@ -188,10 +199,14 @@ const decide = async ({ admin, userPublicId, roleKey, decision, note, req }, dep
       targetType: 'user',
       targetId: row.user_id,
       req,
-      metadata: { roleKey, from: row.status, to: newStatus, note: note || null },
+      metadata: { roleKey, from: row.status, to: newStatus, note: note || null, ...(isAdvocateApproval ? { barCouncilChecked: true } : {}), ...(isAdvocateSuspension ? { appointmentsCancelled: cancelled.length } : {}) },
     });
+    decidedUserId = row.user_id;
     return { roleKey, user: { id: row.public_id }, previousStatus: row.status, status: newStatus };
   });
+  if (roleKey === advocateApproval.ADVOCATE) await legalNotification.send('LEGAL_PROFILE_DECISION', { userId: decidedUserId }, deps);
+  for (const appointment of cancelled) await legalNotification.send('LEGAL_APPOINTMENT_CANCELLED', appointment, deps);
+  return result;
 };
 
 module.exports = { list, getDetail, decide };

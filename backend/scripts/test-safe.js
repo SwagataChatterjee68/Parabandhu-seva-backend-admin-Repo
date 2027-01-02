@@ -35,6 +35,12 @@ const SAFE_TEST_FILES = [
   'tests/prismaSchema.test.js', // schema file, pinned versions, prisma validate, config refusals
   'tests/prismaBaseline.test.js', // migration files and deployment guard (no connection)
   'tests/prismaWorkflow.test.js', // static migration check on temporary file copies
+  'tests/legalOnboarding.test.js', // Legal Services Phase 4: settings and locks, encryption, malware scan, onboarding, review, approval (in-memory Prisma and storage, fake scanner)
+  'tests/legalAvailability.test.js', // Legal Services Phase 5: advocate search and profile, weekly hours, leave, slots (in-memory Prisma, stubbed logins)
+  'tests/legalAppointments.test.js', // Legal Services Phase 6: booking, answers, other times, consultation, jobs, admin monitoring (in-memory model of locks, stubbed logins)
+  'tests/legalCases.test.js', // Legal Services Phase 7: cases, hearings, notes, documents, versions, access log, jobs (in-memory model of locks and storage, fake scanner, stubbed logins)
+  'tests/legalComplaints.test.js', // Legal Services Phase 8: complaints of clients, admin answers, overview counts (in-memory model, stubbed logins)
+  'tests/legalMigrations.test.js', // Legal Services migration files against schema.prisma (reads files only)
 ];
 
 const r = spawnSync(process.execPath, ['--test', '--test-concurrency=1', '--test-force-exit', ...SAFE_TEST_FILES], {

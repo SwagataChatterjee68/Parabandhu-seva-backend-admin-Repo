@@ -26,7 +26,7 @@ export const PLATFORM_TILES = [
   { navKey: "restaurants", label: "Food Delivery", icon: UtensilsCrossed, color: "text-orange-500" },
   { navKey: "doctors", label: "Doctor Directory", icon: Stethoscope, color: "text-sky-600" },
   { navKey: "jobs", label: "Local Jobs", icon: BriefcaseBusiness, color: "text-violet-600" },
-  { navKey: "advocates", label: "Legal Services", icon: Scale, color: "text-amber-700" },
+  { navKey: "legal-overview", label: "Legal Services", icon: Scale, color: "text-amber-700" },
   { navKey: "sellers", label: "Local Shop", icon: Store, color: "text-emerald-600" },
   { navKey: "products", label: "Online Shopping", icon: ShoppingCart, color: "text-sky-600" },
   { navKey: "providers", label: "Service Providers", icon: Wrench, color: "text-rose-500" },

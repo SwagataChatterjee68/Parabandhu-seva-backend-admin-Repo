@@ -20,6 +20,7 @@ import { userKeys } from "@/lib/api/users";
 import { dashboardKeys } from "@/lib/api/dashboard";
 import { errorMessage, formatDate, formatDateTime, initials } from "@/features/users/user-filters";
 import { userDetailHref } from "@/features/users/links";
+import { advocateHref } from "@/features/legal/legal-text";
 import { ProviderDocumentsCard } from "./ProviderDocumentsCard";
 import { fieldLabel, fieldValue } from "./profile-fields";
 import { CoverageConflictDialog } from "@/features/provider-coverage/CoverageConflictDialog";
@@ -120,6 +121,8 @@ export function RoleRequestDetailView({ userPublicId, roleKey }) {
   }
 
   const { user, profile, status, requestedAt, allowedDecisions = [], lastDecision = null } = request.data;
+  // An advocate needs the document checklist and the Bar Council check: decided on an own page.
+  const isAdvocate = request.data.roleKey === "ADVOCATE";
   const role = roleLabel(request.data.roleKey);
   const canViewUser = hasAnyPermission(access, [PERMISSIONS.USERS_VIEW]);
   const dialog = decision ? DECISIONS[decision] : null;
@@ -139,7 +142,15 @@ export function RoleRequestDetailView({ userPublicId, roleKey }) {
             </span>
           </div>
         </div>
-        {allowedDecisions.length > 0 && (
+        {isAdvocate && (
+          <Button asChild>
+            <Link href={advocateHref(user.id)}>
+              Review documents and decide
+              <ChevronRight data-icon="inline-end" aria-hidden="true" />
+            </Link>
+          </Button>
+        )}
+        {!isAdvocate && allowedDecisions.length > 0 && (
           <div className="flex flex-wrap gap-2" aria-label="Decisions">
             {allowedDecisions.map((value) => {
               const config = DECISIONS[value];

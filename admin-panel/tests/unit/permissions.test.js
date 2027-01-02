@@ -31,7 +31,9 @@ describe("permission catalogue", () => {
   it("applies the approved P5 mapping (page permission OR roles.review; employers via jobs.manage)", () => {
     const byKey = Object.fromEntries(NAV_ITEMS.map((i) => [i.key, i]));
     expect(byKey.doctors.permissions).toEqual(["doctors.manage", "roles.review"]);
-    expect(byKey.advocates.permissions).toEqual(["advocates.manage", "roles.review"]);
+    expect(byKey.advocates.permissions).toEqual(["roles.review"]); // the list and the review need exactly this one
+    expect(byKey["legal-overview"].permissions).toEqual(["advocates.manage", "roles.review"]);
+    for (const key of ["legal-practice-areas", "legal-appointments", "legal-complaints", "legal-settings"]) expect(byKey[key].permissions).toEqual(["advocates.manage"]);
     expect(byKey.providers.permissions).toEqual(["providers.manage", "roles.review"]);
     expect(byKey.sellers.permissions).toEqual(["sellers.manage", "roles.review"]);
     expect(byKey.riders.permissions).toEqual(["riders.manage", "roles.review"]);

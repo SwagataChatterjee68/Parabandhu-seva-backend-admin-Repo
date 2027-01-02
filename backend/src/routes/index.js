@@ -29,6 +29,13 @@ router.use('/customer', customerRoutes);
 router.use('/jobs', jobsRoutes);
 router.use('/notifications', notificationRoutes);
 router.use('/maps', require('./maps.routes'));
+router.use('/legal', require('./legal.routes'));
+router.use('/advocate', require('./advocate.routes'));
+router.use('/advocates', require('./advocateDirectory.routes'));
+router.use('/advocate-appointments', require('./advocateAppointment.routes'));
+router.use('/legal-cases', require('./legalCase.routes'));
+router.use('/legal-documents', require('./legalDocument.routes'));
+router.use('/legal-complaints', require('./legalComplaint.routes'));
 router.get('/providers/:publicId/reviews', authenticateUser, validate({ params: providerReviewsParams, query: providerReviewsQuery }), bookingController.listProviderReviews);
 router.get('/providers/:publicId/available-times', authenticateUser, validate({ params: providerReviewsParams, query: availableTimesQuery }), bookingController.getAvailableTimes);
 router.get('/privacy-policy', privacyPolicyController.getPublic); // public: also shown before login
